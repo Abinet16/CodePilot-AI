@@ -7,18 +7,7 @@ issue → analyze repo (pinned SHA) → structured plan → [human approves] →
       → sandboxed checks → bounded repair → [human reviews diff] → draft PR with test evidence
 ```
 
-## Status
 
-| Release | Outcome | State |
-| --- | --- | --- |
-| Week 1 | Monorepo, schema, state machine, safety policies, CI | ✅ done |
-| Week 2 | GitHub sign-in, GitHub App, webhooks, repository access, audit log | ✅ done |
-| `v0.1` | Secure GitHub connection and repository analysis (week 3: tasks, pinned commits, indexing, context retrieval) | ✅ done |
-| `v0.2` | Structured plans and patch generation (week 4: Claude-generated plans, human plan review, runs and usage, timeouts, retries, cancellation; week 5: plan-bound patches committed on a task branch, versioned with their diff) | ✅ done |
-| `v0.3` | Sandboxed tests and bounded repair loop (week 6: maintainer-configured checks in isolated containers, per-patch results, bounded repairs) | ✅ done |
-| `v0.4` | Automated draft pull requests (week 7: reviewer-approved, idempotent push and draft PR with check evidence, webhook and scheduled sync of PR state) | ✅ done |
-| Week 8 | Developer dashboard: review queue, filtered and paged task list, repository pages, task progress and execution log, versioned diff viewer, usage reports, Playwright end-to-end tests | ✅ done |
-| `v1.0` | Deployed, evaluated, documented product | ⏳ weeks 9–10 |
 
 ## Repository layout
 
