@@ -172,6 +172,9 @@ importers:
       '@codepilot/github':
         specifier: workspace:*
         version: link:../../packages/github
+      '@codepilot/observability':
+        specifier: workspace:*
+        version: link:../../packages/observability
       '@codepilot/sandbox-runner':
         specifier: workspace:*
         version: link:../../services/sandbox-runner

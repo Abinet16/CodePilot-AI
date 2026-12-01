@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { COMMIT_SHA } from "@codepilot/github";
+import { withSpan } from "@codepilot/observability";
 
 export interface FetchCommitOptions {
   /** Directory to initialize; must be empty or missing. */
@@ -79,16 +80,19 @@ export function runGit(
   signal?: AbortSignal,
   maxBuffer = 1024 * 1024,
 ): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile("git", args, { env, timeout: timeoutMs, signal, maxBuffer }, (err, stdout, stderr) => {
-      if (err) {
-        const detail = String(stderr).trim().slice(0, 500);
-        reject(new GitError(`git ${command} failed: ${detail || err.message}`));
-      } else {
-        resolve(String(stdout));
-      }
-    });
-  });
+  // The span names the git command only: arguments carry remote URLs and paths.
+  return withSpan(`git ${command}`, { "codepilot.git.command": command }, () =>
+    new Promise<string>((resolve, reject) => {
+      execFile("git", args, { env, timeout: timeoutMs, signal, maxBuffer }, (err, stdout, stderr) => {
+        if (err) {
+          const detail = String(stderr).trim().slice(0, 500);
+          reject(new GitError(`git ${command} failed: ${detail || err.message}`));
+        } else {
+          resolve(String(stdout));
+        }
+      });
+    }),
+  );
 }
 
 /**

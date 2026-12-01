@@ -15,6 +15,7 @@
     "@codepilot/agent-core": "workspace:*",
     "@codepilot/contracts": "workspace:*",
     "@codepilot/github": "workspace:*",
+    "@codepilot/observability": "workspace:*",
     "@codepilot/sandbox-runner": "workspace:*",
     "@prisma/client": "6.19.3",
     "bullmq": "5.81.5",
