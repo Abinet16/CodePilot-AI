@@ -25,4 +25,10 @@ export default tseslint.config(
     files: ["apps/api/**/*.ts", "apps/worker/**/*.ts"],
     rules: { "@typescript-eslint/consistent-type-imports": "off" },
   },
+  {
+    // Server code logs through @codepilot/observability (structured, context-tagged, secret-masked).
+    files: ["apps/api/src/**/*.ts", "apps/worker/src/**/*.ts", "packages/*/src/**/*.ts", "services/*/src/**/*.ts"],
+    ignores: ["**/*.spec.ts"],
+    rules: { "no-console": "error" },
+  },
 );
