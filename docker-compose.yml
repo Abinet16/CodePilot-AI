@@ -1,5 +1,8 @@
 name: codepilot
 
+# Host ports come from POSTGRES_PORT and REDIS_PORT (shell or .env) so CodePilot can run
+# next to other projects that already use 5432 and 6379. Keep DATABASE_URL and REDIS_URL in
+# step with them. Both services listen on 127.0.0.1 only: the dev credentials are public.
 services:
   postgres:
     image: postgres:16-alpine
@@ -8,7 +11,7 @@ services:
       POSTGRES_PASSWORD: codepilot
       POSTGRES_DB: codepilot
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -21,7 +24,7 @@ services:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redisdata:/data
     healthcheck:

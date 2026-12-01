@@ -31,11 +31,13 @@ Requirements: Node 22+, pnpm 11, Docker.
 ```bash
 cp .env.example .env
 pnpm setup              # install, generate Prisma client, build shared packages
-pnpm infra:up           # PostgreSQL 16 + Redis 7
+pnpm infra:up           # PostgreSQL 16 + Redis 7, on 127.0.0.1 only
 pnpm db:deploy          # apply migrations
 pnpm sandbox:build      # the container image checks run in (needs Docker)
 pnpm dev                # web :3000, api :4000/api, worker
 ```
+
+If another project already uses port 5432 or 6379, set `POSTGRES_PORT` and `REDIS_PORT` in `.env` (for example 5434 and 6381) and use the same ports in `DATABASE_URL` and `REDIS_URL` before running `pnpm infra:up`.
 
 Check `http://localhost:4000/api/health`, or open `http://localhost:3000` to see system status.
 
