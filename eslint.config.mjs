@@ -3,7 +3,8 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: ["**/dist/**", "**/.next/**", "**/node_modules/**", "**/coverage/**", "**/next-env.d.ts"],
+    // .claude/ holds local Claude Code worktrees: full copies of the repo that must not be linted twice.
+    ignores: ["**/dist/**", "**/.next/**", "**/node_modules/**", "**/coverage/**", "**/next-env.d.ts", ".claude/**", "**/test-results/**"],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
