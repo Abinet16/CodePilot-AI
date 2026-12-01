@@ -50,6 +50,9 @@ importers:
       '@codepilot/github':
         specifier: workspace:*
         version: link:../../packages/github
+      '@codepilot/observability':
+        specifier: workspace:*
+        version: link:../../packages/observability
       '@nestjs/common':
         specifier: 11.2.8
         version: 11.2.8(reflect-metadata@0.2.2)(rxjs@7.8.2)
