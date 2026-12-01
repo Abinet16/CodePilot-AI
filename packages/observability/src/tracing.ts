@@ -3,8 +3,8 @@ import { SpanStatusCode, context, trace } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
 import { resourceFromAttributes } from "@opentelemetry/resources";
-import type { SpanProcessor } from "@opentelemetry/sdk-trace";
-import { BatchSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
+import type { ReadableSpan, SpanProcessor } from "@opentelemetry/sdk-trace";
+import { BatchSpanProcessor, InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
 import { maskSecrets } from "@codepilot/agent-core";
 
 const TRACER = "codepilot";
@@ -57,6 +57,13 @@ export function startTelemetry(config: TelemetryConfig): Telemetry {
       context.disable();
     },
   };
+}
+
+/** Records spans in memory, for tests that assert on what was traced. */
+export function startInMemoryTelemetry(serviceName = "test"): Telemetry & { spans(): ReadableSpan[] } {
+  const exporter = new InMemorySpanExporter();
+  const telemetry = startTelemetry({ serviceName, spanProcessor: new SimpleSpanProcessor({ exporter }) });
+  return { ...telemetry, spans: () => exporter.getFinishedSpans() };
 }
 
 /**
