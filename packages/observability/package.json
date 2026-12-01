@@ -1,0 +1,29 @@
+{
+  "name": "@codepilot/observability",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Structured logging with request and task context, and OpenTelemetry tracing, shared by the API and worker.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "NODE_OPTIONS=--experimental-vm-modules jest"
+  },
+  "dependencies": {
+    "@codepilot/agent-core": "workspace:*",
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/context-async-hooks": "3.1.1",
+    "@opentelemetry/exporter-trace-otlp-http": "0.301.2",
+    "@opentelemetry/resources": "3.1.1",
+    "@opentelemetry/sdk-trace": "3.1.1",
+    "pino": "10.4.0"
+  },
+  "devDependencies": {
+    "@codepilot/config": "workspace:*",
+    "@types/jest": "29.5.14",
+    "jest": "29.7.0",
+    "ts-jest": "29.4.15",
+    "typescript": "5.9.3"
+  }
+}

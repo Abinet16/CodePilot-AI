@@ -6,6 +6,8 @@ try {
 } catch {
   // no .env file
 }
+// Stage and model-call logs would bury test output; set LOG_LEVEL to see them.
+process.env.LOG_LEVEL ??= "silent";
 
 module.exports = {
   ...require("@codepilot/config/jest.preset.js"),

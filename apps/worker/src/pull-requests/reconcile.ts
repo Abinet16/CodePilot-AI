@@ -1,5 +1,6 @@
 import { nextPullRequestState } from "@codepilot/agent-core";
 import type { PullRequestGitHub } from "@codepilot/github";
+import type { Logger } from "@codepilot/observability";
 import { GitHubApiError } from "@codepilot/github";
 import type { PrismaClient } from "@prisma/client";
 
@@ -9,6 +10,8 @@ export interface ReconcileOptions {
   /** Bounds GitHub API calls per run. */
   limit: number;
   now?: Date;
+  /** Where per-PR failures are reported; omitted in tests. */
+  log?: Logger;
 }
 
 export interface ReconcileResult {
@@ -58,7 +61,7 @@ export async function reconcilePullRequests(prisma: PrismaClient, github: PullRe
       // One repository's failure (lost access, deleted PR) must not stop the others; try again next run.
       result.failed++;
       const reason = err instanceof GitHubApiError ? err.message : err instanceof Error ? err.message : String(err);
-      console.warn(`[worker] could not reconcile PR #${row.githubPrNumber} of ${repository.owner}/${repository.name}: ${reason}`);
+      options.log?.warn({ pullRequest: row.githubPrNumber, repository: `${repository.owner}/${repository.name}`, taskId: row.taskId, reason }, "could not reconcile pull request");
       await prisma.pullRequest.update({ where: { id: row.id }, data: { lastSyncedAt: now } });
     }
   }
