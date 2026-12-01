@@ -18,6 +18,7 @@ apps/worker            BullMQ consumer that drives the agent state machine
 packages/contracts     Task statuses + transitions, plan schema, queue payloads (zod)
 packages/agent-core    Safety policies, analysis (filtering, project detection, symbols, chunking, context budgets), planning (prompt, output schema, plan validation, pricing), patching (prompt, output schema, edits, plan conformance, limits), branch policy
 packages/github        GitHub App auth and installation-scoped REST calls (API + worker)
+packages/observability Structured JSON logging with request/task context, OpenTelemetry tracing (API + worker)
 packages/config        Shared tsconfig and Jest preset
 services/sandbox-runner  Isolated, resource-limited Docker execution of configured check commands
 prisma/                Schema and migrations
@@ -60,6 +61,19 @@ Planning, patching, and repairs need a model provider, chosen with `MODEL_PROVID
 Whatever the provider, model output goes through the same validation, plan contract, sandboxed checks, and human gates.
 
 To sign in and connect repositories, create a GitHub App first: see [docs/api/github-app-setup.md](docs/api/github-app-setup.md). Without one, GitHub routes return `503` in development. Endpoints are listed in [docs/api/endpoints.md](docs/api/endpoints.md).
+
+## Logs and traces
+
+The API and worker write JSON log lines to stdout. Each line carries the request, job, task, run, and stage it belongs to, so `pnpm dev | grep '"taskId":"<id>"'` follows one task across both services. Secrets are masked, and prompts, code, and check output are never logged. `LOG_LEVEL` sets the level; for readable local output, pipe through `npx pino-pretty`.
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` to send traces to any OpenTelemetry collector, for example Jaeger:
+
+```bash
+docker run --rm -p 16686:16686 -p 4318:4318 jaegertracing/all-in-one
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 pnpm dev   # then open http://localhost:16686
+```
+
+Each task shows as a `task.job` trace with a span per stage, model call (`gen_ai.generate`, with tokens), git command, and sandbox command. API requests appear as spans named after their route. See [ADR 0011](docs/decisions/0011-structured-logging-and-tracing.md).
 
 ## Quality gates
 
