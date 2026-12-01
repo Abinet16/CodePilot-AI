@@ -1,5 +1,7 @@
 import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace";
 import { SpanStatusCode } from "@opentelemetry/api";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { Writable } from "node:stream";
 import { withLogContext } from "./context";
 import { createLogger } from "./logger";
@@ -72,6 +74,44 @@ describe("tracing", () => {
 
   afterEach(async () => {
     await telemetry.shutdown();
+  });
+
+  it("exports spans over OTLP/HTTP to the configured collector endpoint", async () => {
+    await telemetry.shutdown();
+    const received: Array<{ path: string; contentType: string; body: Buffer }> = [];
+    const collector = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        received.push({ path: req.url ?? "", contentType: String(req.headers["content-type"]), body: Buffer.concat(chunks) });
+        res.writeHead(200).end();
+      });
+    });
+    await new Promise<void>((resolve) => collector.listen(0, "127.0.0.1", resolve));
+    const { port } = collector.address() as AddressInfo;
+
+    const previous = process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = `http://127.0.0.1:${port}`;
+    try {
+      telemetry = startTelemetry({ serviceName: "codepilot-export-test" });
+      expect(telemetry.enabled).toBe(true);
+      await withSpan("stage ANALYZING", { "codepilot.task.id": "task-export" }, async () => undefined);
+      // Shutdown flushes the batch to the collector.
+      await telemetry.shutdown();
+    } finally {
+      if (previous === undefined) delete process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+      else process.env.OTEL_EXPORTER_OTLP_ENDPOINT = previous;
+      collector.close();
+    }
+
+    expect(received).toHaveLength(1);
+    expect(received[0]!.path).toBe("/v1/traces");
+    const payload = received[0]!.body.toString("latin1");
+    expect(payload).toContain("codepilot-export-test");
+    expect(payload).toContain("stage ANALYZING");
+    expect(payload).toContain("task-export");
+    // Re-arm the in-memory provider for afterEach.
+    telemetry = startTelemetry({ serviceName: "test", spanProcessor: new SimpleSpanProcessor({ exporter }) });
   });
 
   it("does nothing without an exporter endpoint", async () => {
