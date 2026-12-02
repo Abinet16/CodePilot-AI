@@ -1,5 +1,7 @@
 "use client";
 
+import Alert from "antd/es/alert";
+import Button from "antd/es/button";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -29,17 +31,17 @@ export function OpenPullRequestButton({ taskId, patchVersion }: { taskId: string
   }
 
   return (
-    <div className="review">
-      <p className="small">
+    <div className="my-4 grid grid-cols-1 gap-3 border-y border-line py-4">
+      <p className="m-0 text-sm">
         Opening a pull request pushes patch v{patchVersion} to its <code>codepilot/</code> branch and opens it as a <strong>draft</strong>. Nothing is
         merged; a person decides that on GitHub.
       </p>
-      <div className="toggle">
-        <button className="button" onClick={open} disabled={pending}>
+      <div>
+        <Button type="primary" onClick={open} loading={pending}>
           {pending ? "Opening…" : `Open draft PR for patch v${patchVersion}`}
-        </button>
-        {error && <span className="bad small">{error}</span>}
+        </Button>
       </div>
+      {error && <Alert type="error" showIcon title={error} />}
     </div>
   );
 }

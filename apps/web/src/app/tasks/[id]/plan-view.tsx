@@ -1,17 +1,19 @@
 import type { PlanSummary } from "@codepilot/contracts";
+import Alert from "antd/es/alert";
+import Tag from "antd/es/tag";
 
-const STATUS_LABELS: Record<PlanSummary["status"], string> = {
-  PROPOSED: "awaiting review",
-  APPROVED: "approved",
-  CHANGES_REQUESTED: "changes requested",
+const STATUS: Record<PlanSummary["status"], { label: string; color?: string }> = {
+  PROPOSED: { label: "awaiting review", color: "processing" },
+  APPROVED: { label: "approved", color: "success" },
+  CHANGES_REQUESTED: { label: "changes requested", color: "warning" },
 };
 
 function List({ title, items }: { title: string; items: string[] }) {
   if (items.length === 0) return null;
   return (
     <>
-      <h3 className="small">{title}</h3>
-      <ul className="small">
+      <h3 className="mt-4 mb-1.5 text-sm font-semibold">{title}</h3>
+      <ul className="m-0 list-disc ps-5 text-sm">
         {items.map((item, i) => (
           <li key={i}>{item}</li>
         ))}
@@ -23,29 +25,34 @@ function List({ title, items }: { title: string; items: string[] }) {
 /** One plan version. Model output is rendered as text only, never as HTML. */
 export function PlanView({ summary }: { summary: PlanSummary }) {
   const plan = summary.plan;
+  const status = STATUS[summary.status];
   return (
-    <div className="plan">
-      <p className="muted small">
-        Version {summary.version} · <span className={summary.status === "APPROVED" ? "ok" : undefined}>{STATUS_LABELS[summary.status]}</span> ·{" "}
-        {summary.model}
-        {summary.reviewedBy && ` · reviewed by ${summary.reviewedBy}`}
+    <div>
+      <p className="mt-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
+        <span>Version {summary.version}</span>
+        <Tag color={status.color} className="me-0">
+          {status.label}
+        </Tag>
+        <span>{summary.model}</span>
+        {summary.reviewedBy && <span>reviewed by {summary.reviewedBy}</span>}
       </p>
       {!plan ? (
-        <p className="bad small">This plan no longer passes validation and is not shown.</p>
+        <Alert type="error" showIcon title="This plan no longer passes validation and is not shown." />
       ) : (
         <>
-          <p className="prewrap">{plan.summary}</p>
-          <h3 className="small">Files</h3>
-          <ul className="plan-files small">
+          <p className="whitespace-pre-wrap">{plan.summary}</p>
+          <h3 className="mt-4 mb-1.5 text-sm font-semibold">Files</h3>
+          <ul className="m-0 grid list-none gap-1 p-0 text-sm">
             {plan.affectedFiles.map((f) => (
               <li key={f.path}>
-                <span className="tag">{f.change}</span> <code>{f.path}</code>
-                <span className="muted"> — {f.reason}</span>
+                <Tag className="me-2">{f.change}</Tag>
+                <code className="break-all">{f.path}</code>
+                <span className="text-muted"> — {f.reason}</span>
               </li>
             ))}
           </ul>
-          <h3 className="small">Steps</h3>
-          <ol className="small">
+          <h3 className="mt-4 mb-1.5 text-sm font-semibold">Steps</h3>
+          <ol className="m-0 list-decimal ps-5 text-sm">
             {plan.implementationSteps.map((step, i) => (
               <li key={i}>{step}</li>
             ))}
@@ -56,9 +63,12 @@ export function PlanView({ summary }: { summary: PlanSummary }) {
         </>
       )}
       {summary.feedback && (
-        <p className="notice small">
-          <strong>Reviewer feedback:</strong> <span className="prewrap">{summary.feedback}</span>
-        </p>
+        <Alert
+          className="mt-4"
+          type="info"
+          title="Reviewer feedback"
+          description={<span className="whitespace-pre-wrap">{summary.feedback}</span>}
+        />
       )}
     </div>
   );

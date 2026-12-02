@@ -1,8 +1,16 @@
 import type { PatchDetail, TaskDetail } from "@codepilot/contracts";
 import { MAX_PLAN_VERSIONS, isTerminal } from "@codepilot/contracts";
+import Alert from "antd/es/alert";
+import Collapse from "antd/es/collapse";
+import Descriptions from "antd/es/descriptions";
+import Tag from "antd/es/tag";
 import type { Metadata } from "next";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { notFound, redirect } from "next/navigation";
+import { PageHeader } from "@/components/page-header";
+import { RouteTabs } from "@/components/route-tabs";
+import { Section } from "@/components/section";
 import { apiGet } from "@/lib/api";
 import { formatDuration, formatTokens, formatUsd, relativeTime, shortSha } from "@/lib/format";
 import { StatusBadge } from "../status-badge";
@@ -33,7 +41,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
   const result = await apiGet<TaskDetail>(`/tasks/${encodeURIComponent(id)}`);
   if (!result.ok && result.status === 401) redirect(`/api/auth/github/login?returnTo=/tasks/${encodeURIComponent(id)}`);
   if (!result.ok && (result.status === 404 || result.status === 400)) notFound();
-  if (!result.ok) return <p className="bad">Could not load the task.</p>;
+  if (!result.ok) return <Alert type="error" showIcon title="Could not load the task." />;
 
   const task = result.data;
   const analysis = task.analysis;
@@ -45,231 +53,262 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
   const latestPatch = task.patches.at(-1);
   const shownPatch = task.patches.find((p) => String(p.version) === requestedPatch) ?? latestPatch;
   const patchDetail = shownPatch ? await apiGet<PatchDetail>(`/tasks/${encodeURIComponent(id)}/patches/${shownPatch.version}`) : null;
+  const [latestRun, ...earlierRuns] = [...task.checks].reverse();
   const elapsed = (task.completedAt ? new Date(task.completedAt).getTime() : Date.now()) - new Date(task.createdAt).getTime();
 
   return (
     <>
       {active && <AutoRefresh />}
-      <p className="small">
-        <Link href="/tasks">← Tasks</Link>
-      </p>
-      <div className="heading-row">
-        <h1>{task.title || "Untitled task"}</h1>
-        {!isTerminal(task.status) && <CancelButton taskId={task.id} />}
-      </div>
-      <p className="muted">
-        <Link href={`/repositories/${task.repositoryId}`}>{task.repositoryFullName}</Link> · <StatusBadge status={task.status} /> · started{" "}
-        {relativeTime(task.createdAt)} · {formatDuration(elapsed)}
-        {task.completedAt ? " in total" : " so far"}
-      </p>
+      <PageHeader title={task.title || "Untitled task"} back={{ href: "/tasks", label: "Tasks" }} extra={!isTerminal(task.status) && <CancelButton taskId={task.id} />}>
+        <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+          <Link href={`/repositories/${task.repositoryId}`}>{task.repositoryFullName}</Link>
+          <StatusBadge status={task.status} />
+          <span>
+            started {relativeTime(task.createdAt)} · {formatDuration(elapsed)}
+            {task.completedAt ? " in total" : " so far"}
+          </span>
+        </span>
+      </PageHeader>
       <ProgressStepper task={task} />
-      {task.failureReason && <p className="notice bad">{task.failureReason}</p>}
+      {task.failureReason && <Alert className="mt-4" type="error" showIcon title={task.failureReason} />}
 
-      <section className="card">
-        <h2>Overview</h2>
-        <dl className="facts">
-          {task.issue && (
-            <>
-              <dt>Issue</dt>
-              <dd>
-                <a href={`https://github.com/${task.repositoryFullName}/issues/${task.issue.number}`} target="_blank" rel="noreferrer">
-                  #{task.issue.number}
-                </a>{" "}
-                {task.issue.title} <span className="muted">({task.issue.state.toLowerCase()})</span>
-              </dd>
-            </>
-          )}
-          {task.description && (
-            <>
-              <dt>Request</dt>
-              <dd className="prewrap">{task.description}</dd>
-            </>
-          )}
-          <dt>Pinned commit</dt>
-          <dd>
-            {task.baseSha ? (
-              <>
-                <a href={`https://github.com/${task.repositoryFullName}/tree/${task.baseSha}`} target="_blank" rel="noreferrer">
-                  <code>{shortSha(task.baseSha)}</code>
-                </a>
-                {analysis && <span className="muted"> on {analysis.branch}</span>}
-              </>
-            ) : (
-              <span className="muted">not pinned yet</span>
-            )}
-          </dd>
-          {task.branchName && (
-            <>
-              <dt>Branch</dt>
-              <dd>
-                <code>{task.branchName}</code>
-              </dd>
-            </>
-          )}
-          {task.pullRequest && (
-            <>
-              <dt>Pull request</dt>
-              <dd>
-                <a href={task.pullRequest.url} target="_blank" rel="noreferrer">
-                  #{task.pullRequest.number}
-                </a>{" "}
-                <span className="muted">{task.pullRequest.status.toLowerCase()}</span>
-              </dd>
-            </>
-          )}
-          <dt>Model usage</dt>
-          <dd>
-            {formatTokens(task.usage.inputTokens)} in · {formatTokens(task.usage.outputTokens)} out · about {formatUsd(task.usage.estimatedCostUsd)}
-          </dd>
-          <dt>Plan approval</dt>
-          <dd>{task.requirePlanApproval ? "required" : "automatic"}</dd>
-        </dl>
-      </section>
+      <Section title="Overview">
+        <Descriptions
+          column={1}
+          size="small"
+          items={[
+            ...(task.issue
+              ? [
+                  {
+                    key: "issue",
+                    label: "Issue",
+                    children: (
+                      <span>
+                        <a href={`https://github.com/${task.repositoryFullName}/issues/${task.issue.number}`} target="_blank" rel="noreferrer">
+                          #{task.issue.number}
+                        </a>{" "}
+                        {task.issue.title} <span className="text-muted">({task.issue.state.toLowerCase()})</span>
+                      </span>
+                    ),
+                  },
+                ]
+              : []),
+            ...(task.description ? [{ key: "request", label: "Request", children: <span className="whitespace-pre-wrap">{task.description}</span> }] : []),
+            {
+              key: "commit",
+              label: "Pinned commit",
+              children: task.baseSha ? (
+                <span>
+                  <a href={`https://github.com/${task.repositoryFullName}/tree/${task.baseSha}`} target="_blank" rel="noreferrer">
+                    <code>{shortSha(task.baseSha)}</code>
+                  </a>
+                  {analysis && <span className="text-muted"> on {analysis.branch}</span>}
+                </span>
+              ) : (
+                <span className="text-muted">not pinned yet</span>
+              ),
+            },
+            ...(task.branchName ? [{ key: "branch", label: "Branch", children: <code>{task.branchName}</code> }] : []),
+            ...(task.pullRequest
+              ? [
+                  {
+                    key: "pr",
+                    label: "Pull request",
+                    children: (
+                      <span>
+                        <a href={task.pullRequest.url} target="_blank" rel="noreferrer">
+                          #{task.pullRequest.number}
+                        </a>{" "}
+                        <span className="text-muted">{task.pullRequest.status.toLowerCase()}</span>
+                      </span>
+                    ),
+                  },
+                ]
+              : []),
+            {
+              key: "usage",
+              label: "Model usage",
+              children: `${formatTokens(task.usage.inputTokens)} in · ${formatTokens(task.usage.outputTokens)} out · about ${formatUsd(task.usage.estimatedCostUsd)}`,
+            },
+            { key: "approval", label: "Plan approval", children: task.requirePlanApproval ? "required" : "automatic" },
+          ]}
+        />
+      </Section>
 
       {(currentPlan || task.status === "PLANNING") && (
-        <section className="card" id="plan">
-          <h2>Implementation plan</h2>
+        <Section title="Implementation plan" id="plan">
           {currentPlan ? (
             <>
               <PlanView summary={currentPlan} />
               {awaitingReview && <PlanReview taskId={task.id} version={currentPlan.version} canRevise={currentPlan.version < MAX_PLAN_VERSIONS} />}
-              {earlierPlans.map((p) => (
-                <details key={p.version} className="snippet">
-                  <summary>Version {p.version}</summary>
-                  <PlanView summary={p} />
-                </details>
-              ))}
+              {earlierPlans.length > 0 && (
+                <Collapse
+                  className="mt-4"
+                  size="small"
+                  items={earlierPlans.map((p) => ({ key: String(p.version), forceRender: true, label: `Version ${p.version}`, children: <PlanView summary={p} /> }))}
+                />
+              )}
             </>
           ) : (
-            <p className="muted">The agent is writing a plan…</p>
+            <p className="m-0 text-muted">The agent is writing a plan…</p>
           )}
-        </section>
+        </Section>
       )}
 
       {(task.pullRequest || task.status === "OPENING_PR") && (
-        <section className="card" id="pull-request">
-          <h2>Pull request</h2>
-          {task.pullRequest ? <PullRequestView pr={task.pullRequest} /> : <p className="muted">Pushing the branch and opening the draft pull request…</p>}
-        </section>
+        <Section title="Pull request" id="pull-request">
+          {task.pullRequest ? <PullRequestView pr={task.pullRequest} /> : <p className="m-0 text-muted">Pushing the branch and opening the draft pull request…</p>}
+        </Section>
       )}
 
       {(shownPatch || task.status === "GENERATING_PATCH") && (
-        <section className="card" id="patch">
-          <h2>Patch</h2>
+        <Section title="Patch" id="patch">
           {!shownPatch ? (
-            <p className="muted">The agent is writing the patch…</p>
+            <p className="m-0 text-muted">The agent is writing the patch…</p>
           ) : (
-            <>
-              {task.patches.length > 1 && (
-                <nav className="tabs" aria-label="Patch versions">
-                  {task.patches.map((p) => (
-                    <Link
-                      key={p.version}
-                      href={`/tasks/${task.id}?patch=${p.version}`}
-                      aria-current={p.version === shownPatch.version ? "page" : undefined}
-                      scroll={false}
-                    >
-                      v{p.version}
-                      <span className="count muted">{p.status.toLowerCase()}</span>
-                    </Link>
-                  ))}
-                </nav>
-              )}
+            <PatchVersions task={task} shown={shownPatch.version}>
               <PatchView patch={shownPatch} />
-              {patchDetail?.ok ? <DiffView diff={patchDetail.data.diff} /> : <p className="bad small">Could not load the diff.</p>}
-            </>
+              {patchDetail?.ok ? <DiffView diff={patchDetail.data.diff} /> : <Alert className="mt-3" type="error" showIcon title="Could not load the diff." />}
+            </PatchVersions>
           )}
-        </section>
+        </Section>
       )}
 
       {(task.checks.length > 0 || task.status === "RUNNING_CHECKS") && (
-        <section className="card" id="checks">
-          <h2>Checks</h2>
-          {task.status === "RUNNING_CHECKS" && task.checks.at(-1)?.status !== "RUNNING" && <p className="muted">Starting the sandbox…</p>}
-          {task.status === "REPAIRING" && <p className="muted">Checks failed; the agent is repairing the patch…</p>}
-          {task.status === "READY_FOR_REVIEW" && (
-            <p className="notice small">Checks passed on patch v{latestPatch?.version}. Passing checks are evidence, not proof: review the diff.</p>
-          )}
+        <Section title="Checks" id="checks">
+          <div className="grid grid-cols-1 gap-3">
+            {task.status === "RUNNING_CHECKS" && task.checks.at(-1)?.status !== "RUNNING" && <p className="m-0 text-muted">Starting the sandbox…</p>}
+            {task.status === "REPAIRING" && <p className="m-0 text-muted">Checks failed; the agent is repairing the patch…</p>}
+            {task.status === "READY_FOR_REVIEW" && (
+              <Alert type="success" showIcon title={`Checks passed on patch v${latestPatch?.version}. Passing checks are evidence, not proof: review the diff.`} />
+            )}
+          </div>
           {task.status === "READY_FOR_REVIEW" && latestPatch?.status === "VERIFIED" && (
             <OpenPullRequestButton taskId={task.id} patchVersion={latestPatch.version} />
           )}
-          {[...task.checks].reverse().map((run, i) =>
-            i === 0 ? (
-              <ChecksView key={run.id} run={run} />
-            ) : (
-              <details key={run.id} className="snippet">
-                <summary>
-                  Patch v{run.patchVersion ?? "?"} · {run.status.toLowerCase().replace("_", " ")}
-                </summary>
-                <ChecksView run={run} />
-              </details>
-            ),
+          {latestRun && (
+            <div className="mt-3">
+              <ChecksView run={latestRun} />
+            </div>
           )}
-        </section>
+          {earlierRuns.length > 0 && (
+            <Collapse
+              className="mt-4"
+              size="small"
+              items={earlierRuns.map((run) => ({
+                key: run.id,
+                forceRender: true,
+                label: `Patch v${run.patchVersion ?? "?"} · ${run.status.toLowerCase().replace("_", " ")}`,
+                children: <ChecksView run={run} />,
+              }))}
+            />
+          )}
+        </Section>
       )}
 
-      <section className="card" id="log">
-        <h2>Execution log</h2>
+      <Section title="Execution log" id="log">
         <ExecutionLog events={task.events} />
-      </section>
+      </Section>
 
       {task.runs.length > 0 && (
-        <section className="card" id="model-calls">
-          <h2>Model calls</h2>
-          <p className="muted small">
+        <Section title="Model calls" id="model-calls">
+          <p className="mt-0 text-sm text-muted">
             {task.runs.length} calls · {formatTokens(task.usage.inputTokens)} input and {formatTokens(task.usage.outputTokens)} output tokens · about{" "}
             {formatUsd(task.usage.estimatedCostUsd)}
           </p>
           <ModelCalls runs={task.runs} />
-        </section>
+        </Section>
       )}
 
       {analysis && (
-        <section className="card" id="analysis">
-          <h2>Repository analysis</h2>
-          <dl className="facts">
-            <dt>Language</dt>
-            <dd>
-              {analysis.profile.primaryLanguage ?? "unknown"}
-              {!analysis.profile.supported && <span className="tag bad">unsupported</span>}
-            </dd>
-            <dt>Package manager</dt>
-            <dd>{analysis.profile.packageManager ?? "none"}</dd>
-            <dt>Frameworks</dt>
-            <dd>{analysis.profile.frameworks.join(", ") || "none detected"}</dd>
-            <dt>Tests</dt>
-            <dd>
-              {analysis.profile.testFrameworks.join(", ") || "none detected"} · {analysis.profile.testFileCount} test files
-            </dd>
-            <dt>Indexed</dt>
-            <dd>
-              {analysis.stats.indexedFiles} files ({Math.round(analysis.stats.indexedBytes / 1024)} KB)
-              {analysis.stats.truncated && <span className="tag bad">truncated</span>}
-            </dd>
-          </dl>
-          <h3 className="small">Relevant code</h3>
-          <p className="muted small">
+        <Section title="Repository analysis" id="analysis">
+          <Descriptions
+            column={1}
+            size="small"
+            items={[
+              {
+                key: "language",
+                label: "Language",
+                children: (
+                  <span>
+                    {analysis.profile.primaryLanguage ?? "unknown"}
+                    {!analysis.profile.supported && (
+                      <Tag color="error" className="ms-2">
+                        unsupported
+                      </Tag>
+                    )}
+                  </span>
+                ),
+              },
+              { key: "package-manager", label: "Package manager", children: analysis.profile.packageManager ?? "none" },
+              { key: "frameworks", label: "Frameworks", children: analysis.profile.frameworks.join(", ") || "none detected" },
+              {
+                key: "tests",
+                label: "Tests",
+                children: `${analysis.profile.testFrameworks.join(", ") || "none detected"} · ${analysis.profile.testFileCount} test files`,
+              },
+              {
+                key: "indexed",
+                label: "Indexed",
+                children: (
+                  <span>
+                    {analysis.stats.indexedFiles} files ({Math.round(analysis.stats.indexedBytes / 1024)} KB)
+                    {analysis.stats.truncated && (
+                      <Tag color="error" className="ms-2">
+                        truncated
+                      </Tag>
+                    )}
+                  </span>
+                ),
+              },
+            ]}
+          />
+          <h3 className="mt-4 mb-1 text-sm font-semibold">Relevant code</h3>
+          <p className="mt-0 text-sm text-muted">
             {analysis.snippets.length} snippets · {analysis.budget.usedChars.toLocaleString()} of {analysis.budget.maxChars.toLocaleString()} characters
             {analysis.budget.droppedSnippets > 0 && ` · ${analysis.budget.droppedSnippets} lower-ranked chunks left out`}
           </p>
-          {analysis.snippets.map((s) => (
-            <details key={`${s.path}:${s.startLine}`} className="snippet">
-              <summary>
-                <code>
-                  {s.path}:{s.startLine}–{s.endLine}
-                </code>
-                {s.reasons.map((r) => (
-                  <span key={r} className="tag">
-                    {REASON_LABELS[r] ?? r}
+          {analysis.snippets.length > 0 && (
+            <Collapse
+              size="small"
+              items={analysis.snippets.map((s) => ({
+                key: `${s.path}:${s.startLine}`,
+                forceRender: true,
+                label: (
+                  <span className="flex flex-wrap items-center gap-2 text-sm">
+                    <code className="break-all">
+                      {s.path}:{s.startLine}–{s.endLine}
+                    </code>
+                    {s.reasons.map((r) => (
+                      <Tag key={r} className="me-0">
+                        {REASON_LABELS[r] ?? r}
+                      </Tag>
+                    ))}
                   </span>
-                ))}
-              </summary>
-              {/* Repository content is rendered as text only, never as HTML. */}
-              <pre>{s.content}</pre>
-            </details>
-          ))}
-        </section>
+                ),
+                // Repository content is rendered as text only, never as HTML.
+                children: <pre className="m-0 overflow-x-auto font-mono text-xs">{s.content}</pre>,
+              }))}
+            />
+          )}
+        </Section>
       )}
     </>
+  );
+}
+
+/** Patch versions as tabs (`?patch=n`), so every attempt's diff stays reviewable; a single version needs no tabs. */
+function PatchVersions({ task, shown, children }: { task: TaskDetail; shown: number; children: ReactNode }) {
+  if (task.patches.length <= 1) return <>{children}</>;
+  return (
+    <RouteTabs
+      id="patch-versions"
+      label="Patch versions"
+      scroll={false}
+      activeKey={String(shown)}
+      tabs={task.patches.map((p) => ({ key: String(p.version), label: `v${p.version}`, note: p.status.toLowerCase(), href: `/tasks/${task.id}?patch=${p.version}` }))}
+    >
+      {children}
+    </RouteTabs>
   );
 }
