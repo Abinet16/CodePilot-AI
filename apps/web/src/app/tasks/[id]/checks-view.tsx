@@ -1,12 +1,16 @@
 import type { TestRunSummary } from "@codepilot/contracts";
+import Alert from "antd/es/alert";
+import Collapse from "antd/es/collapse";
+import Tag from "antd/es/tag";
+import { DataTable } from "@/components/data-table";
 
-const STATUS_CLASS: Record<TestRunSummary["status"], string | undefined> = {
-  QUEUED: "muted",
-  RUNNING: "muted",
-  PASSED: "ok",
-  FAILED: "bad",
-  ERRORED: "bad",
-  TIMED_OUT: "bad",
+const STATUS_COLOR: Record<TestRunSummary["status"], string> = {
+  QUEUED: "default",
+  RUNNING: "processing",
+  PASSED: "success",
+  FAILED: "error",
+  ERRORED: "error",
+  TIMED_OUT: "error",
 };
 
 function label(status: TestRunSummary["status"]): string {
@@ -15,55 +19,66 @@ function label(status: TestRunSummary["status"]): string {
 
 /** One verification of a patch. Check output is untrusted text, rendered as text only. */
 export function ChecksView({ run }: { run: TestRunSummary }) {
+  const outputs = run.results.filter((r) => r.output.trim() !== "");
   return (
-    <div className="plan">
-      <p className="muted small">
-        Patch v{run.patchVersion ?? "?"} · <span className={STATUS_CLASS[run.status]}>{label(run.status)}</span> · {run.runnerImage}
-        {run.completedAt && ` · ${new Date(run.completedAt).toLocaleTimeString()}`}
+    <div className="grid grid-cols-1 gap-3">
+      <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
+        <span>Patch v{run.patchVersion ?? "?"}</span>
+        <Tag color={STATUS_COLOR[run.status]} className="me-0">
+          {label(run.status)}
+        </Tag>
+        <span>{run.runnerImage}</span>
+        {run.completedAt && <span>{new Date(run.completedAt).toLocaleTimeString()}</span>}
       </p>
-      {run.error && <p className="notice bad small">{run.error}</p>}
+      {run.error && <Alert type="error" showIcon title={run.error} />}
       {run.results.length === 0 ? (
-        <p className="muted small">{run.status === "RUNNING" ? "Running…" : "No checks ran."}</p>
+        <p className="m-0 text-sm text-muted">{run.status === "RUNNING" ? "Running…" : "No checks ran."}</p>
       ) : (
-        <table className="table small">
-          <thead>
-            <tr>
-              <th>Check</th>
-              <th>Command</th>
-              <th>Result</th>
-              <th>Time</th>
-            </tr>
-          </thead>
-          <tbody>
-            {run.results.map((r) => (
-              <tr key={r.profileId}>
-                <td>
-                  {r.profileId} <span className="tag">{r.kind}</span>
-                </td>
-                <td>
-                  <code>{r.command}</code>
-                </td>
-                <td className={STATUS_CLASS[r.status]}>
+        <DataTable
+          size="small"
+          columns={[
+            { title: "Check", key: "check" },
+            { title: "Command", key: "command" },
+            { title: "Result", key: "result" },
+            { title: "Time", key: "time", align: "right" },
+          ]}
+          rows={run.results.map((r) => ({
+            key: r.profileId,
+            cells: {
+              check: (
+                <span className="inline-flex items-center gap-2">
+                  {r.profileId} <Tag className="me-0">{r.kind}</Tag>
+                </span>
+              ),
+              command: <code>{r.command}</code>,
+              result: (
+                <Tag color={STATUS_COLOR[r.status]} className="me-0">
                   {label(r.status)}
                   {r.exitCode !== null && r.status !== "PASSED" && ` (exit ${r.exitCode})`}
-                </td>
-                <td>{(r.durationMs / 1000).toFixed(1)}s</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                </Tag>
+              ),
+              time: `${(r.durationMs / 1000).toFixed(1)}s`,
+            },
+          }))}
+        />
       )}
-      {run.results
-        .filter((r) => r.output.trim() !== "")
-        .map((r) => (
-          <details key={r.profileId} className="snippet" open={r.status !== "PASSED"}>
-            <summary>
-              Output of <code>{r.profileId}</code>
-              {r.outputTruncated && <span className="tag">truncated</span>}
-            </summary>
-            <pre>{r.output}</pre>
-          </details>
-        ))}
+      {outputs.length > 0 && (
+        <Collapse
+          size="small"
+          defaultActiveKey={outputs.filter((r) => r.status !== "PASSED").map((r) => r.profileId)}
+          items={outputs.map((r) => ({
+            key: r.profileId,
+            forceRender: true,
+            label: (
+              <span className="text-sm">
+                Output of <code>{r.profileId}</code>
+                {r.outputTruncated && <Tag className="ms-2">truncated</Tag>}
+              </span>
+            ),
+            children: <pre className="m-0 max-h-96 overflow-auto font-mono text-xs whitespace-pre">{r.output}</pre>,
+          }))}
+        />
+      )}
     </div>
   );
 }

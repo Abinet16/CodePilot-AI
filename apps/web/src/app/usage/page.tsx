@@ -1,7 +1,13 @@
 import type { UsageReport, UsageTotalsByKey } from "@codepilot/contracts";
+import Alert from "antd/es/alert";
 import type { Metadata } from "next";
-import Link from "next/link";
 import { redirect } from "next/navigation";
+import { DataTable } from "@/components/data-table";
+import { EmptyState } from "@/components/empty-state";
+import { PageHeader } from "@/components/page-header";
+import { RouteTabs } from "@/components/route-tabs";
+import { Section } from "@/components/section";
+import { StatCard, StatGrid } from "@/components/stat-card";
 import { apiGet } from "@/lib/api";
 import { formatTokens, formatUsd } from "@/lib/format";
 
@@ -15,7 +21,7 @@ export default async function UsagePage({ searchParams }: { searchParams: Promis
   const days = WINDOWS.find((d) => String(d) === requested) ?? 30;
   const result = await apiGet<UsageReport>(`/usage?days=${days}`);
   if (!result.ok && result.status === 401) redirect("/api/auth/github/login?returnTo=/usage");
-  if (!result.ok) return <p className="bad">Could not load usage.</p>;
+  if (!result.ok) return <Alert type="error" showIcon title="Could not load usage." />;
 
   const report = result.data;
   const { totals } = report;
@@ -26,96 +32,79 @@ export default async function UsagePage({ searchParams }: { searchParams: Promis
 
   return (
     <>
-      <h1>Usage</h1>
-      <p className="muted">
+      <PageHeader title="Usage">
         Model calls made for tasks you started. Costs are estimates at list price; free tiers and local models are not billed.
-      </p>
+      </PageHeader>
 
-      <nav className="tabs" aria-label="Time window">
-        {WINDOWS.map((d) => (
-          <Link key={d} href={`/usage?days=${d}`} aria-current={d === days ? "page" : undefined}>
-            Last {d} days
-          </Link>
-        ))}
-      </nav>
+      <RouteTabs id="usage-window" label="Time window" tabs={WINDOWS.map((d) => ({ key: String(d), label: `Last ${d} days`, href: `/usage?days=${d}` }))} activeKey={String(days)}>
+        <StatGrid>
+          <StatCard value={formatUsd(totals.estimatedCostUsd)} label="estimated cost" />
+          <StatCard value={formatTokens(totals.inputTokens)} label="input tokens" />
+          <StatCard value={formatTokens(totals.outputTokens)} label="output tokens" />
+          <StatCard value={totals.calls.toLocaleString()} label="model calls" />
+        </StatGrid>
 
-      <div className="stats">
-        <div className="stat">
-          <strong>{formatUsd(totals.estimatedCostUsd)}</strong>
-          <span>estimated cost</span>
-        </div>
-        <div className="stat">
-          <strong>{formatTokens(totals.inputTokens)}</strong>
-          <span>input tokens</span>
-        </div>
-        <div className="stat">
-          <strong>{formatTokens(totals.outputTokens)}</strong>
-          <span>output tokens</span>
-        </div>
-        <div className="stat">
-          <strong>{totals.calls.toLocaleString()}</strong>
-          <span>model calls</span>
-        </div>
-      </div>
+        <Section title={byCost ? "Cost per day" : "Tokens per day"}>
+          {totals.calls === 0 ? (
+            <EmptyState description="No model calls in this window." />
+          ) : (
+            <>
+              <div
+                className="flex h-32 items-end gap-0.5 border-b border-line pb-1"
+                role="img"
+                aria-label={`${byCost ? "Cost" : "Tokens"} per day over the last ${days} days`}
+              >
+                {report.daily.map((d) => {
+                  const v = value(d);
+                  const label = `${d.key}: ${byCost ? formatUsd(d.estimatedCostUsd) : `${formatTokens(v)} tokens`}, ${d.calls} calls`;
+                  return (
+                    <div
+                      key={d.key}
+                      title={label}
+                      className={`min-w-0.5 flex-1 rounded-t-sm ${v === 0 ? "bg-line" : "bg-accent"}`}
+                      style={{ height: `${peak > 0 ? Math.max(2, (v / peak) * 100) : 2}%` }}
+                    />
+                  );
+                })}
+              </div>
+              <div className="flex justify-between text-xs text-muted">
+                <span>{report.daily[0]?.key}</span>
+                <span>{report.daily.at(-1)?.key}</span>
+              </div>
+            </>
+          )}
+        </Section>
 
-      <section className="card">
-        <h2>{byCost ? "Cost per day" : "Tokens per day"}</h2>
-        {totals.calls === 0 ? (
-          <p className="empty">No model calls in this window.</p>
-        ) : (
-          <>
-            <div className="bars" role="img" aria-label={`${byCost ? "Cost" : "Tokens"} per day over the last ${days} days`}>
-              {report.daily.map((d) => {
-                const v = value(d);
-                const label = `${d.key}: ${byCost ? formatUsd(d.estimatedCostUsd) : `${formatTokens(v)} tokens`}, ${d.calls} calls`;
-                return <div key={d.key} title={label} data-empty={v === 0} style={{ height: `${peak > 0 ? Math.max(2, (v / peak) * 100) : 2}%` }} />;
-              })}
-            </div>
-            <div className="bar-axis">
-              <span>{report.daily[0]?.key}</span>
-              <span>{report.daily.at(-1)?.key}</span>
-            </div>
-          </>
-        )}
-      </section>
-
-      <div className="grid-2">
-        <Breakdown title="By model" rows={report.byModel} />
-        <Breakdown title="By provider" rows={report.byProvider} />
-      </div>
-      <Breakdown title="By repository" rows={report.byRepository} />
+        <div className="grid grid-cols-1 gap-x-6 md:grid-cols-2">
+          <Breakdown title="By model" rows={report.byModel} />
+          <Breakdown title="By provider" rows={report.byProvider} />
+        </div>
+        <Breakdown title="By repository" rows={report.byRepository} />
+      </RouteTabs>
     </>
   );
 }
 
 function Breakdown({ title, rows }: { title: string; rows: UsageTotalsByKey[] }) {
   return (
-    <section className="card">
-      <h2>{title}</h2>
+    <Section title={title}>
       {rows.length === 0 ? (
-        <p className="empty">Nothing yet.</p>
+        <EmptyState description="Nothing yet." />
       ) : (
-        <table className="table small">
-          <thead>
-            <tr>
-              <th>{title.replace("By ", "")}</th>
-              <th className="num">Calls</th>
-              <th className="num">Tokens</th>
-              <th className="num">Cost</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.key}>
-                <td>{r.key}</td>
-                <td className="num">{r.calls.toLocaleString()}</td>
-                <td className="num">{formatTokens(r.inputTokens + r.outputTokens)}</td>
-                <td className="num">{formatUsd(r.estimatedCostUsd)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <DataTable
+          size="small"
+          columns={[
+            { title: title.replace("By ", ""), key: "key" },
+            { title: "Calls", key: "calls", align: "right" },
+            { title: "Tokens", key: "tokens", align: "right" },
+            { title: "Cost", key: "cost", align: "right" },
+          ]}
+          rows={rows.map((r) => ({
+            key: r.key,
+            cells: { key: r.key, calls: r.calls.toLocaleString(), tokens: formatTokens(r.inputTokens + r.outputTokens), cost: formatUsd(r.estimatedCostUsd) },
+          }))}
+        />
       )}
-    </section>
+    </Section>
   );
 }

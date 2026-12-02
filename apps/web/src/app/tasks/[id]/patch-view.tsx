@@ -1,4 +1,7 @@
 import type { PatchSummary } from "@codepilot/contracts";
+import Alert from "antd/es/alert";
+import Descriptions from "antd/es/descriptions";
+import Tag from "antd/es/tag";
 
 const STATUS_LABELS: Record<PatchSummary["status"], string> = {
   PROPOSED: "awaiting checks",
@@ -11,47 +14,64 @@ const STATUS_LABELS: Record<PatchSummary["status"], string> = {
 /** What one patch attempt changed. The commit exists only in the worker's workspace until a PR is opened. */
 export function PatchView({ patch }: { patch: PatchSummary }) {
   return (
-    <div className="plan">
-      <p className="muted small">
+    <div className="grid grid-cols-1 gap-3">
+      <p className="m-0 text-sm text-muted">
         Version {patch.version} · implements plan v{patch.planVersion} · {STATUS_LABELS[patch.status]} · {patch.model}
       </p>
-      <p>
-        <strong>{patch.commitMessage}</strong>
-      </p>
-      <p className="prewrap">{patch.summary}</p>
-      <dl className="facts small">
-        <dt>Branch</dt>
-        <dd>
-          <code>{patch.branchName}</code>
-        </dd>
-        <dt>Commit</dt>
-        <dd>
-          <code>{patch.commitSha.slice(0, 12)}</code> on <code>{patch.baseSha.slice(0, 12)}</code>
-        </dd>
-        <dt>Changes</dt>
-        <dd>
-          {patch.files.length} files · <span className="ok">+{patch.additions}</span> <span className="bad">−{patch.deletions}</span>
-        </dd>
-      </dl>
-      <ul className="plan-files small">
+      <p className="m-0 font-semibold">{patch.commitMessage}</p>
+      <p className="m-0 whitespace-pre-wrap">{patch.summary}</p>
+      <Descriptions
+        column={1}
+        size="small"
+        items={[
+          { key: "branch", label: "Branch", children: <code>{patch.branchName}</code> },
+          {
+            key: "commit",
+            label: "Commit",
+            children: (
+              <span>
+                <code>{patch.commitSha.slice(0, 12)}</code> on <code>{patch.baseSha.slice(0, 12)}</code>
+              </span>
+            ),
+          },
+          {
+            key: "changes",
+            label: "Changes",
+            children: (
+              <span>
+                {patch.files.length} files · <span className="text-ok">+{patch.additions}</span> <span className="text-bad">−{patch.deletions}</span>
+              </span>
+            ),
+          },
+        ]}
+      />
+      <ul className="m-0 grid list-none gap-1 p-0 text-sm">
         {patch.files.map((f) => (
           <li key={f.path}>
-            <span className="tag">{f.change}</span> <code>{f.path}</code>{" "}
-            <span className="muted">
+            <Tag className="me-2">{f.change}</Tag>
+            <code className="break-all">{f.path}</code>{" "}
+            <span className="text-muted">
               +{f.additions} −{f.deletions}
             </span>
           </li>
         ))}
       </ul>
       {patch.unchangedPlanFiles.length > 0 && (
-        <p className="notice small">
-          Planned but left unchanged: {patch.unchangedPlanFiles.map((p, i) => (
-            <span key={p}>
-              {i > 0 && ", "}
-              <code>{p}</code>
+        <Alert
+          type="warning"
+          showIcon
+          title={
+            <span>
+              Planned but left unchanged:{" "}
+              {patch.unchangedPlanFiles.map((p, i) => (
+                <span key={p}>
+                  {i > 0 && ", "}
+                  <code>{p}</code>
+                </span>
+              ))}
             </span>
-          ))}
-        </p>
+          }
+        />
       )}
     </div>
   );
