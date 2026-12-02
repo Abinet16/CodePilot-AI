@@ -1,6 +1,6 @@
 // A stand-in for the CodePilot API, for end-to-end tests of the web app.
 // It serves fixed data in the shapes of @codepilot/contracts, keeps state in memory,
-// and records every POST so tests can assert on what the UI sent.
+// and records every POST and PUT so tests can assert on what the UI sent.
 // Not for production: it has no authentication and no persistence.
 import { createServer } from "node:http";
 import process from "node:process";
@@ -225,7 +225,7 @@ function initialState() {
   tasks.set(FAILED_TASK, baseTask(FAILED_TASK, "Rewrite the build system", "FAILED", { failureReason: "The model's plan failed validation 2 times", completedAt: ago(10) }));
   // Enough older tasks to need a second page.
   for (let n = 10; n < 40; n++) tasks.set(id(n), baseTask(id(n), `Older task ${n}`, "CANCELLED", { createdAt: ago(600 + n), completedAt: ago(599 + n) }));
-  return { tasks, posts: [] };
+  return { tasks, posts: [], checks: null };
 }
 
 let state = initialState();
@@ -358,7 +358,24 @@ function route(method, path, query, body) {
       },
     ];
   }
-  if (method === "GET" && path === `/api/repositories/${REPO_ID}/issues`) return [200, []];
+  if (method === "GET" && path === `/api/repositories/${REPO_ID}/issues`) {
+    return [200, [{ id: "issue-7", number: 7, title: "totalPages is off by one", state: "OPEN", url: `https://github.com/${REPO}/issues/7` }]];
+  }
+  if (method === "POST" && path === "/api/tasks") {
+    state.posts.push({ path, body });
+    const created = baseTask(id(99), "Started from the form", "QUEUED");
+    state.tasks.set(created.id, created);
+    return [201, created];
+  }
+  if (path === `/api/repositories/${REPO_ID}/checks`) {
+    const suggested = { install: null, checks: [{ id: "test", kind: "test", executable: "pnpm", args: ["run", "test"], timeoutMs: 600_000 }] };
+    if (method === "GET") return [200, { configured: state.checks, suggested, canEdit: true, updatedBy: null, updatedAt: null }];
+    if (method === "PUT") {
+      state.posts.push({ path, body });
+      state.checks = body;
+      return [200, { configured: body, suggested, canEdit: true, updatedBy: "alice", updatedAt: new Date(now).toISOString() }];
+    }
+  }
   if (method === "GET" && path === "/api/usage") return [200, usage(Number(query.get("days") ?? 30))];
   return [404, { message: "Not found" }];
 }
