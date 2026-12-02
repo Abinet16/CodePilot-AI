@@ -6,6 +6,13 @@ import { PrismaService } from "../prisma/prisma.service";
 import { InjectRedis } from "../redis/redis.provider";
 
 /**
+ * A dependency slower than this counts as down. Without it the check hangs while
+ * Redis is unreachable: the shared connection queues commands until it reconnects
+ * (maxRetriesPerRequest: null, which BullMQ requires).
+ */
+export const PROBE_TIMEOUT_MS = 2_000;
+
+/**
  * GET /health is readiness: the API can serve requests because PostgreSQL and
  * Redis answer. GET /health/live is liveness: the process answers, whatever
  * its dependencies do, so an orchestrator restarts it only when it is stuck.
@@ -35,11 +42,16 @@ export class HealthController {
   }
 
   private async probe(fn: () => Promise<unknown>): Promise<"ok" | "error"> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<"error">((resolve) => {
+      timer = setTimeout(() => resolve("error"), PROBE_TIMEOUT_MS);
+    });
     try {
-      await fn();
-      return "ok";
+      return await Promise.race([fn().then((): "ok" => "ok"), timeout]);
     } catch {
       return "error";
+    } finally {
+      clearTimeout(timer);
     }
   }
 }
