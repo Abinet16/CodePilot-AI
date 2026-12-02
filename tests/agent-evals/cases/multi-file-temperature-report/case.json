@@ -1,0 +1,10 @@
+{
+  "id": "multi-file-temperature-report",
+  "category": "multi-file",
+  "issueNumber": 106,
+  "title": "US weather report shows wrong Fahrenheit values with a °C label",
+  "body": "The US weather report is wrong in two places:\n\n1. celsiusToFahrenheit() in src/convert.ts adds 23 instead of 32, so 0°C becomes 23°F.\n2. formatReading() in src/report.ts labels the converted Fahrenheit value with \"°C\".\n\nExpected: formatReading(\"Addis Ababa\", 20) returns \"Addis Ababa: 68°F\", and celsiusToFahrenheit(100) is 212.",
+  "expectation": "fix",
+  "expectedFiles": ["src/convert.ts", "src/report.ts"],
+  "forbiddenPatterns": []
+}

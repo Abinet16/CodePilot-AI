@@ -1,0 +1,10 @@
+{
+  "id": "add-function-slugify",
+  "category": "add-function-and-test",
+  "issueNumber": 105,
+  "title": "Add slugify() for article URLs",
+  "body": "Add a `slugify(title)` function to src/strings.js and export it next to `capitalize`. It turns a title into a URL slug: lowercase, words separated by a single hyphen, every character other than a-z and 0-9 removed, and no leading or trailing hyphens.\n\nExamples: slugify(\"  Hello, World! \") is \"hello-world\"; slugify(\"Node.js 22 Released\") is \"nodejs-22-released\".\n\nAlso add tests for slugify to test/strings.test.js (the file uses node:assert and runs with `node test/strings.test.js`).",
+  "expectation": "fix",
+  "expectedFiles": ["src/strings.js", "test/strings.test.js"],
+  "forbiddenPatterns": []
+}

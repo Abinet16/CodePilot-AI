@@ -15,6 +15,7 @@
     "test": "pnpm -r run test",
     "test:integration": "pnpm -r --if-present run test:integration",
     "setup": "pnpm install && pnpm db:generate && pnpm -r --filter \"./packages/**\" --filter \"./services/**\" run build",
+    "eval": "pnpm --filter @codepilot/worker run eval",
     "sandbox:build": "pnpm --filter @codepilot/sandbox-runner image:build",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",

@@ -11,5 +11,5 @@
       "@codepilot/sandbox-runner": ["../../services/sandbox-runner/src/index.ts"]
     }
   },
-  "include": ["src", "test"]
+  "include": ["src", "test", "eval"]
 }
