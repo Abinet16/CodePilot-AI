@@ -179,4 +179,26 @@ describe("webhook hardening (PostgreSQL)", () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
     expect(Object.prototype).not.toHaveProperty("polluted");
   });
+
+  it("never grants access: a signed delivery that adds repositories or installs the app creates no access rows", async () => {
+    const otherRepo = await prisma.repository.create({
+      data: {
+        installationId: (await prisma.githubInstallation.findUniqueOrThrow({ where: { installationId: BigInt(ids.installation) } })).id,
+        githubRepoId: BigInt(base + 30),
+        owner: "acme",
+        name: `hooks-added-${base}`,
+        defaultBranch: "main",
+        removedAt: new Date(),
+      },
+    });
+    const added = JSON.stringify({ action: "added", installation: { id: ids.installation }, repositories_added: [{ id: base + 30 }], repositories_removed: [] });
+    await post("installation_repositories", delivery("added"), added, sign(added)).expect(200);
+    const created = JSON.stringify({ action: "created", installation: { id: base + 40, account: { login: "mallory" } }, repositories: [{ id: base + 30 }], sender: { id: ids.user } });
+    await post("installation", delivery("created"), created, sign(created)).expect(200);
+
+    expect(await prisma.repositoryAccess.count({ where: { repositoryId: otherRepo.id } })).toBe(0);
+    // Re-added repositories become visible again but stay disabled until someone with access enables them.
+    expect(await prisma.repository.findUniqueOrThrow({ where: { id: otherRepo.id } })).toMatchObject({ removedAt: null, enabled: false });
+    expect(await prisma.repositoryAccess.count({ where: { user: { githubId: BigInt(ids.user) } } })).toBe(1);
+  });
 });
