@@ -1,9 +1,13 @@
 import type { RepositorySummary, TaskPage, TaskStatusGroup } from "@codepilot/contracts";
 import { TASK_STATUS_GROUP_NAMES } from "@codepilot/contracts";
+import Alert from "antd/es/alert";
 import type { Metadata } from "next";
-import Link from "next/link";
 import { redirect } from "next/navigation";
+import { ButtonLink } from "@/components/button-link";
+import { PageHeader } from "@/components/page-header";
+import { RouteTabs } from "@/components/route-tabs";
 import { apiGet } from "@/lib/api";
+import { RepositoryFilter } from "./repository-filter";
 import { TaskTable } from "./task-table";
 
 export const dynamic = "force-dynamic";
@@ -39,59 +43,44 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
   const [tasks, repos] = await Promise.all([apiGet<TaskPage>(`/tasks?${query}`), apiGet<RepositorySummary[]>("/repositories")]);
   if (!tasks.ok && tasks.status === 401) redirect("/api/auth/github/login?returnTo=/tasks");
 
+  const tabs = [
+    { key: "all", label: "All", href: href({ repositoryId }) },
+    ...TASK_STATUS_GROUP_NAMES.map((g) => ({ key: g, label: GROUP_LABELS[g], href: href({ group: g, repositoryId }) })),
+  ];
+
   return (
     <>
-      <div className="heading-row">
-        <h1>Tasks</h1>
-        <Link className="button" href="/tasks/new">
-          New task
-        </Link>
-      </div>
-      <p className="muted">Tasks on repositories you can access, newest first.</p>
-
-      <nav className="tabs" aria-label="Filter by status">
-        <Link href={href({ repositoryId })} aria-current={!group ? "page" : undefined}>
-          All
-        </Link>
-        {TASK_STATUS_GROUP_NAMES.map((g) => (
-          <Link key={g} href={href({ group: g, repositoryId })} aria-current={group === g ? "page" : undefined}>
-            {GROUP_LABELS[g]}
-          </Link>
-        ))}
-      </nav>
+      <PageHeader
+        title="Tasks"
+        extra={
+          <ButtonLink type="primary" href="/tasks/new">
+            New task
+          </ButtonLink>
+        }
+      >
+        Tasks on repositories you can access, newest first.
+      </PageHeader>
 
       {repos.ok && repos.data.length > 1 && (
-        <form className="filters" action="/tasks" method="get">
-          {group && <input type="hidden" name="group" value={group} />}
-          <label htmlFor="repository-filter">Repository</label>
-          <select id="repository-filter" name="repositoryId" defaultValue={repositoryId ?? ""}>
-            <option value="">All repositories</option>
-            {repos.data.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.fullName}
-              </option>
-            ))}
-          </select>
-          <button className="button secondary" type="submit">
-            Filter
-          </button>
-        </form>
+        <RepositoryFilter options={repos.data.map((r) => ({ value: r.id, label: r.fullName }))} value={repositoryId ?? ""} group={group} />
       )}
 
-      {!tasks.ok ? (
-        <p className="bad">Could not load tasks.</p>
-      ) : (
-        <>
-          <TaskTable
-            tasks={tasks.data.items}
-            empty={group || repositoryId ? "No tasks match this filter." : "No tasks yet. Enable a repository, then start a task from an issue or a description."}
-          />
-          <div className="pager">
-            {cursor ? <Link href={href({ group, repositoryId })}>← Newest</Link> : <span />}
-            {tasks.data.nextCursor && <Link href={href({ group, repositoryId, cursor: tasks.data.nextCursor })}>Older tasks →</Link>}
-          </div>
-        </>
-      )}
+      <RouteTabs id="task-status" label="Filter by status" tabs={tabs} activeKey={group ?? "all"}>
+        {!tasks.ok ? (
+          <Alert type="error" showIcon title="Could not load tasks." />
+        ) : (
+          <>
+            <TaskTable
+              tasks={tasks.data.items}
+              empty={group || repositoryId ? "No tasks match this filter." : "No tasks yet. Enable a repository, then start a task from an issue or a description."}
+            />
+            <div className="mt-4 flex justify-between">
+              {cursor ? <ButtonLink href={href({ group, repositoryId })}>← Newest</ButtonLink> : <span />}
+              {tasks.data.nextCursor && <ButtonLink href={href({ group, repositoryId, cursor: tasks.data.nextCursor })}>Older tasks →</ButtonLink>}
+            </div>
+          </>
+        )}
+      </RouteTabs>
     </>
   );
 }
