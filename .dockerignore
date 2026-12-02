@@ -1,0 +1,23 @@
+# Build context for infra/docker/Dockerfile. Images are built from the lockfile and
+# sources only: no local installs, build output, secrets, or git history.
+**/node_modules
+**/dist
+**/.next
+**/coverage
+**/*.tsbuildinfo
+**/test-results
+**/playwright-report
+.git
+.github
+.claude
+.workspaces
+**/.env
+**/.env.*
+!**/.env.example
+**/*.pem
+**/*.key
+deploy/secrets
+deploy/data
+docs
+*.md
+.DS_Store

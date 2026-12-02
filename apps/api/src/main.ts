@@ -5,6 +5,7 @@ import { startTelemetry } from "@codepilot/observability";
 import { AppModule } from "./app.module";
 import { jsonBodiesOnly } from "./common/json-only";
 import { NestLogger, apiLogger, requestContext } from "./common/logging";
+import { withTelemetryShutdown } from "./common/telemetry-shutdown";
 import type { ApiConfig } from "./config";
 import { API_CONFIG } from "./config";
 
@@ -23,7 +24,7 @@ async function bootstrap(): Promise<void> {
   // Tracing starts first so the spans of everything after it are recorded.
   const telemetry = startTelemetry({ serviceName: "codepilot-api" });
   const log = apiLogger();
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true, bufferLogs: true });
+  const app = await NestFactory.create<NestExpressApplication>(withTelemetryShutdown(AppModule, telemetry), { rawBody: true, bufferLogs: true });
   app.useLogger(new NestLogger(log));
   const config = app.get<ApiConfig>(API_CONFIG);
 
@@ -34,7 +35,6 @@ async function bootstrap(): Promise<void> {
 
   await app.listen(config.API_PORT);
   log.info({ port: config.API_PORT, tracing: telemetry.enabled }, "API listening");
-  process.once("beforeExit", () => void telemetry.shutdown());
 }
 
 if (require.main === module) void bootstrap();

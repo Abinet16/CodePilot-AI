@@ -23,7 +23,9 @@ packages/config        Shared tsconfig and Jest preset
 services/sandbox-runner  Isolated, resource-limited Docker execution of configured check commands
 prisma/                Schema and migrations
 tests/agent-evals      Benchmark fixture repositories for the evaluation harness (apps/worker/eval)
-docs/                  Architecture, data model, threat model, ADRs, evaluation results
+infra/docker/          Production Dockerfile (api, worker, web targets) and the image health check
+deploy/                Production Compose stack, env template, and init script
+docs/                  Architecture, data model, threat model, ADRs, evaluation results, deployment guide
 ```
 
 ## Getting started
@@ -76,6 +78,20 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 pnpm dev   # then open http://
 
 Each task shows as a `task.job` trace with a span per stage, model call (`gen_ai.generate`, with tokens), git command, and sandbox command. API requests appear as spans named after their route. See [ADR 0011](docs/decisions/0011-structured-logging-and-tracing.md).
 
+## Deployment
+
+The whole stack (PostgreSQL, Redis, migrations, API, worker, dashboard) runs from production images with one Compose command:
+
+```bash
+./deploy/init-env.sh                                               # deploy/.env with generated secrets
+docker build -t codepilot/sandbox-node:22 services/sandbox-runner
+docker compose -f deploy/compose.yml --env-file deploy/.env up -d --build
+```
+
+To show the dashboard without GitHub or a model, set `NODE_ENV=development` in `deploy/.env` and load the demo data: `docker compose -f deploy/compose.yml --env-file deploy/.env run --rm api node dist/demo/seed.js --session` (in a development checkout: `pnpm build && pnpm db:seed -- --session`).
+
+The worker mounts the Docker socket to run sandboxed checks, which is root-equivalent on the host: run it on a dedicated host or VM. Configuration, TLS, backups, upgrades, and the security checklist are in [docs/deployment.md](docs/deployment.md); changes are in [CHANGELOG.md](CHANGELOG.md).
+
 ## Quality gates
 
 ```bash
@@ -88,7 +104,7 @@ pnpm --filter @codepilot/web test:e2e   # builds the web app and runs Playwright
 
 The first end-to-end run needs a browser: `pnpm --filter @codepilot/web exec playwright install chromium`.
 
-CI (`.github/workflows/ci.yml`) runs all of the above, plus a schema-drift check and `pnpm audit`.
+CI (`.github/workflows/ci.yml`) runs all of the above, plus a schema-drift check, `pnpm audit`, and a build of the three production images (not pushed).
 
 ## Evaluation
 

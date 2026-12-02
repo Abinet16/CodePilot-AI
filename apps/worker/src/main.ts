@@ -14,6 +14,7 @@ import { ContextRetriever } from "./analysis/retriever";
 import { SnapshotStore } from "./analysis/snapshot-store";
 import { WorkspaceManager } from "./analysis/workspace";
 import { loadConfig } from "./config";
+import { startHealthServer } from "./health";
 import { instrumentStages, traceModel, traceSandbox, workerLogger } from "./instrumentation";
 import { TASK_WORKER_OPTIONS, createTaskProcessor } from "./job-processor";
 import { createModels } from "./model/factory";
@@ -23,6 +24,7 @@ import { createOpenPullRequestStage } from "./pull-requests/open-pr-stage";
 import { reconcilePullRequests } from "./pull-requests/reconcile";
 import { createPlanStage } from "./planning/plan-stage";
 import { RunRecorder } from "./runs";
+import { shutdownGracefully } from "./shutdown";
 
 async function main(): Promise<void> {
   // Tracing starts first so the spans of everything after it are recorded.
@@ -178,18 +180,43 @@ async function main(): Promise<void> {
   }
   maintenanceWorker.on("failed", (job, err) => log.error({ jobId: job?.id, job: job?.name, err }, "maintenance job failed"));
 
-  const shutdown = async () => {
-    log.info("shutting down");
-    await worker.close();
-    await maintenanceWorker.close();
-    await maintenance.close();
-    await prisma.$disconnect();
-    connection.disconnect();
-    await telemetry.shutdown();
+  let stopping = false;
+  const health =
+    config.WORKER_HEALTH_PORT > 0
+      ? await startHealthServer({
+          port: config.WORKER_HEALTH_PORT,
+          host: config.WORKER_HEALTH_HOST,
+          probes: { database: () => prisma.$queryRaw`SELECT 1`, redis: () => connection.ping() },
+          isStopping: () => stopping,
+        })
+      : null;
+  if (health) log.info({ port: health.port, host: config.WORKER_HEALTH_HOST }, "health endpoint listening");
+
+  const shutdown = async (signal: NodeJS.Signals) => {
+    // A second signal (e.g. Ctrl+C twice) must not start a second, overlapping shutdown.
+    if (stopping) return;
+    stopping = true;
+    log.info({ signal, drainTimeoutSeconds: config.WORKER_SHUTDOWN_TIMEOUT_SECONDS }, "shutting down; waiting for running jobs");
+    const drained = await shutdownGracefully({
+      // Both workers stop fetching at once; running jobs keep their locks until they finish.
+      drain: () => Promise.all([worker.close(), maintenanceWorker.close()]),
+      drainTimeoutMs: config.WORKER_SHUTDOWN_TIMEOUT_SECONDS * 1000,
+      onDrainTimeout: () => log.warn("jobs still running at the shutdown deadline; they will be redelivered once their locks lapse"),
+      steps: [
+        { name: "maintenance queue", run: () => maintenance.close() },
+        { name: "health endpoint", run: async () => health?.close() },
+        { name: "database", run: () => prisma.$disconnect() },
+        { name: "redis", run: async () => connection.disconnect() },
+        // Last, so the spans of the shutdown itself are exported.
+        { name: "telemetry", run: () => telemetry.shutdown() },
+      ],
+      onStepError: (step, err) => log.warn({ step, err }, "shutdown step failed"),
+    });
+    log.info({ drained }, "worker stopped");
     process.exit(0);
   };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", (signal) => void shutdown(signal));
+  process.on("SIGTERM", (signal) => void shutdown(signal));
 }
 
 main().catch((err) => {

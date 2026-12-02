@@ -3,7 +3,7 @@ import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { PrismaService } from "../prisma/prisma.service";
 import { REDIS } from "../redis/redis.provider";
-import { HealthController } from "./health.controller";
+import { HealthController, PROBE_TIMEOUT_MS } from "./health.controller";
 
 describe("GET /health", () => {
   let app: INestApplication;
@@ -36,5 +36,23 @@ describe("GET /health", () => {
     redis.ping.mockRejectedValue(new Error("ECONNREFUSED"));
     const res = await request(app.getHttpServer()).get("/health").expect(503);
     expect(res.body.checks.redis).toBe("error");
+  });
+
+  it("returns 503 instead of hanging when a dependency never answers", async () => {
+    prisma.$queryRaw.mockResolvedValue([]);
+    redis.ping.mockReturnValue(new Promise(() => undefined));
+    const started = Date.now();
+    const res = await request(app.getHttpServer()).get("/health").expect(503);
+    expect(res.body).toEqual({ status: "degraded", checks: { database: "ok", redis: "error" } });
+    expect(Date.now() - started).toBeLessThan(PROBE_TIMEOUT_MS + 1_000);
+  }, 10_000);
+
+  it("answers liveness without touching dependencies", async () => {
+    prisma.$queryRaw.mockClear().mockRejectedValue(new Error("down"));
+    redis.ping.mockClear().mockRejectedValue(new Error("down"));
+    const res = await request(app.getHttpServer()).get("/health/live").expect(200);
+    expect(res.body).toEqual({ status: "ok", checks: {} });
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    expect(redis.ping).not.toHaveBeenCalled();
   });
 });
