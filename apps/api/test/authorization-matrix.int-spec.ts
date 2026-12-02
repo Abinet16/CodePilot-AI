@@ -356,4 +356,29 @@ describe("authorization matrix over every API route (PostgreSQL)", () => {
     expect((await prisma.implementationPlan.findFirstOrThrow({ where: { taskId: awaiting } })).status).toBe("PROPOSED");
     expect(await prisma.auditLog.count({ where: { taskId: { in: [queued, awaiting] } } })).toBe(0);
   });
+
+  it("refuses cross-site shaped requests: non-JSON bodies never reach a mutation, and the session cookie is SameSite", async () => {
+    // A cross-site form can only send form-encoded, multipart, or text bodies; the API takes JSON only.
+    // (The +1 below is the queued task the cancel attempt targets.)
+    const before = await prisma.agentTask.count({ where: { repositoryId: target.id } });
+    const form = `repositoryId=${target.id}&description=Fix+the+pagination+off-by-one+error`;
+    const json = JSON.stringify({ repositoryId: target.id, description: "Fix the pagination off-by-one error" });
+    await agents.admin.post("/api/tasks").type("form").send(form).expect(415);
+    await agents.admin.post("/api/tasks").set("Content-Type", "text/plain").send(json).expect(415);
+    await agents.admin.post("/api/tasks").set("Content-Type", "multipart/form-data; boundary=x").send(`--x\r\nContent-Disposition: form-data; name="repositoryId"\r\n\r\n${target.id}\r\n--x--\r\n`).expect(415);
+    await agents.admin.patch(`/api/repositories/${target.id}`).type("form").send("enabled=false").expect(415);
+    const queued = await task();
+    await agents.admin.post(`/api/tasks/${queued}/cancel`).type("form").send("x=1").expect(415);
+    expect(await prisma.agentTask.count({ where: { repositoryId: target.id } })).toBe(before + 1);
+    expect((await prisma.repository.findUniqueOrThrow({ where: { id: target.id } })).enabled).toBe(true);
+    expect((await prisma.agentTask.findUniqueOrThrow({ where: { id: queued } })).status).toBe("QUEUED");
+
+    const agent = request.agent(app.getHttpServer());
+    const start = await agent.get("/api/auth/github/login").expect(302);
+    const state = new URL(start.headers.location as string).searchParams.get("state");
+    const done = await agent.get(`/api/auth/github/callback?code=m-reader&state=${state}`).expect(302);
+    const session = (done.headers["set-cookie"] as unknown as string[]).find((c) => c.startsWith("cp_session="))!;
+    expect(session).toMatch(/; HttpOnly/i);
+    expect(session).toMatch(/; SameSite=Lax/i);
+  });
 });

@@ -140,9 +140,10 @@ describe("webhook hardening (PostgreSQL)", () => {
       expect(res.status).toBeLessThan(500);
       expect(await prisma.webhookDelivery.count({ where: { deliveryId: id } })).toBe(0);
     }
-    // A non-JSON content type is never parsed, so it has no raw body to verify.
+    // A non-JSON body is refused before parsing, even with a valid signature.
     const id = delivery("form");
-    await post("installation_repositories", id, removal, sign(removal), "text/plain").expect(401);
+    await post("installation_repositories", id, removal, sign(removal), "text/plain").expect(415);
+    expect(await prisma.webhookDelivery.count({ where: { deliveryId: id } })).toBe(0);
     expect(await state()).toEqual(before);
   });
 
