@@ -91,4 +91,6 @@ jobs:
         run: pnpm exec prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma --shadow-database-url "postgresql://codepilot:codepilot@localhost:5432/postgres" --exit-code
       - name: Build the sandbox image (container isolation and checks tests run against it)
         run: docker build -t codepilot/sandbox-node:22 services/sandbox-runner
+      - name: Pull the Redis image the worker recovery suite starts and restarts on its own
+        run: docker pull redis:7-alpine
       - run: pnpm test:integration

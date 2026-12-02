@@ -1,4 +1,5 @@
 import { TaskStatus, isTerminal } from "@codepilot/contracts";
+import { Prisma } from "@prisma/client";
 
 /**
  * A stage handles the work for one active status and returns the next status.
@@ -29,6 +30,20 @@ export class TransientError extends Error {
     super(message, options);
     this.name = "TransientError";
   }
+}
+
+/**
+ * Prisma errors that mean the database was unreachable or overloaded, not that
+ * the data was wrong: can't reach the server (P1001), timeouts (P1002, P1008),
+ * a dropped connection (P1017), pool exhaustion (P2024), and a transaction
+ * conflict or deadlock (P2034). The stage did not finish, so it is safe to
+ * run it again once the database is back.
+ */
+const TRANSIENT_DATABASE_CODES = new Set(["P1001", "P1002", "P1008", "P1017", "P2024", "P2034"]);
+
+export function isTransientDatabaseError(err: unknown): boolean {
+  if (err instanceof Prisma.PrismaClientInitializationError) return true;
+  return err instanceof Prisma.PrismaClientKnownRequestError && TRANSIENT_DATABASE_CODES.has(err.code);
 }
 
 export class StageTimeoutError extends Error {
@@ -104,9 +119,9 @@ export async function runPipeline(taskId: string, deps: PipelineDeps, signal: Ab
     } catch (err) {
       if (signal.aborted) return deps.loadStatus(taskId);
       const reason = err instanceof Error ? err.message : String(err);
-      if (err instanceof TransientError && deps.canRetry) {
+      if ((err instanceof TransientError || isTransientDatabaseError(err)) && deps.canRetry) {
         await deps.onRetry?.(taskId, status, reason);
-        throw err;
+        throw err instanceof TransientError ? err : new TransientError(`The database was unavailable: ${reason}`, { cause: err });
       }
       await deps.fail(taskId, status, reason);
       return TaskStatus.FAILED;

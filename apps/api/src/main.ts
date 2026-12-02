@@ -3,6 +3,7 @@ import { NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { startTelemetry } from "@codepilot/observability";
 import { AppModule } from "./app.module";
+import { jsonBodiesOnly } from "./common/json-only";
 import { NestLogger, apiLogger, requestContext } from "./common/logging";
 import type { ApiConfig } from "./config";
 import { API_CONFIG } from "./config";
@@ -10,6 +11,8 @@ import { API_CONFIG } from "./config";
 export function configureApp(app: NestExpressApplication): void {
   // Before routing, so every request (including rejected ones) gets an id, a span, and a log line.
   app.use(requestContext(apiLogger()));
+  // JSON bodies only: what a cross-site form can send (urlencoded, multipart, text) never reaches a route.
+  app.use(jsonBodiesOnly());
   // GitHub webhook payloads can be large; signature checks need the raw bytes (rawBody: true).
   app.useBodyParser("json", { limit: "5mb" });
   app.setGlobalPrefix("api");

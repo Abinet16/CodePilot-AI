@@ -1,4 +1,5 @@
 import { TaskStatus, assertTransition } from "@codepilot/contracts";
+import { Prisma } from "@prisma/client";
 import type { PipelineDeps } from "./pipeline";
 import { StageTimeoutError, TransientError, runPipeline } from "./pipeline";
 
@@ -127,5 +128,26 @@ describe("runPipeline", () => {
     });
     expect(await runPipeline("t1", f.deps, controller.signal)).toBe("CANCELLED");
     expect(f.history).toEqual([]);
+  });
+
+  it("hands a lost database connection back to the queue instead of failing the task", async () => {
+    const dbErrors = [
+      new Prisma.PrismaClientKnownRequestError("Can't reach database server", { code: "P1001", clientVersion: "6.19.3" }),
+      new Prisma.PrismaClientKnownRequestError("Server has closed the connection", { code: "P1017", clientVersion: "6.19.3" }),
+      new Prisma.PrismaClientKnownRequestError("Timed out fetching a new connection from the pool", { code: "P2024", clientVersion: "6.19.3" }),
+      new Prisma.PrismaClientInitializationError("Can't reach database server", "6.19.3", "P1001"),
+    ];
+    for (const error of dbErrors) {
+      const f = fakeDeps("PLANNING", { PLANNING: async () => Promise.reject(error) });
+      await expect(runPipeline("t1", { ...f.deps, canRetry: true }, signal)).rejects.toBeInstanceOf(TransientError);
+      expect(f.current).toBe("PLANNING");
+    }
+
+    // Without attempts left, or for a real data error, the task fails as before.
+    const lastAttempt = fakeDeps("PLANNING", { PLANNING: async () => Promise.reject(dbErrors[0]) });
+    expect(await runPipeline("t1", { ...lastAttempt.deps, canRetry: false }, signal)).toBe("FAILED");
+    const conflict = new Prisma.PrismaClientKnownRequestError("Unique constraint failed", { code: "P2002", clientVersion: "6.19.3" });
+    const permanent = fakeDeps("PLANNING", { PLANNING: async () => Promise.reject(conflict) });
+    expect(await runPipeline("t1", { ...permanent.deps, canRetry: true }, signal)).toBe("FAILED");
   });
 });

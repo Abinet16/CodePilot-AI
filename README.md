@@ -112,4 +112,4 @@ See [docs/evaluation/README.md](docs/evaluation/README.md) for the method, metri
 - Repository text, issues, and reviewer notes reach the model fenced as untrusted data. Its plan is schema-checked and path-checked against the pinned commit, and a human approves it before any code is written. Every model call is recorded with its tokens and cost, and bounded by a per-task budget.
 - Draft PRs only. Unexecuted tests are never reported as passing.
 
-See [docs/architecture/overview.md](docs/architecture/overview.md) and [docs/security/threat-model.md](docs/security/threat-model.md).
+See [docs/architecture/overview.md](docs/architecture/overview.md), [docs/security/threat-model.md](docs/security/threat-model.md), and the tests behind each threat in [docs/security/test-coverage.md](docs/security/test-coverage.md).
