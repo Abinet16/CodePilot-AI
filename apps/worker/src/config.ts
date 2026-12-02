@@ -99,6 +99,17 @@ const EnvSchema = z.object({
   PR_RECONCILE_STALE_SECONDS: z.coerce.number().int().min(30).max(86_400).default(300),
   /** How often a running job checks whether its task was cancelled. */
   CANCELLATION_POLL_MS: z.coerce.number().int().min(250).max(60_000).default(2_000),
+
+  /** GET /health (database and Redis) and /health/live for container health checks. 0 turns the endpoint off. */
+  WORKER_HEALTH_PORT: z.coerce.number().int().min(0).max(65_535).default(0),
+  /** Loopback unless a probe outside the container needs it (e.g. a Kubernetes kubelet: 0.0.0.0). */
+  WORKER_HEALTH_HOST: z.string().min(1).default("127.0.0.1"),
+  /**
+   * How long running jobs may take to finish after SIGTERM. Jobs still running are
+   * abandoned and redelivered by BullMQ once their lock lapses. Keep it below the
+   * orchestrator's grace period (compose stop_grace_period, docker stop -t).
+   */
+  WORKER_SHUTDOWN_TIMEOUT_SECONDS: z.coerce.number().int().min(0).max(3_600).default(25),
 });
 
 export type WorkerConfig = z.infer<typeof EnvSchema>;
