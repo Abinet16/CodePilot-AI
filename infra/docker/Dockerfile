@@ -134,7 +134,8 @@ USER node
 ENV PORT=3000 \
     HOSTNAME=0.0.0.0
 EXPOSE 3000
-# Any answer below 500 means the server is up; the pages themselves may need the API.
+# The Next.js server answering is the web's health; the API has its own check. A missing
+# static asset is answered by Next.js itself (404) without rendering a page that calls the API.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
-  CMD ["node", "/usr/local/lib/codepilot/healthcheck.mjs", "PORT", "3000", "/", "--any-status"]
+  CMD ["node", "/usr/local/lib/codepilot/healthcheck.mjs", "PORT", "3000", "/_next/static/healthcheck", "--any-status"]
 CMD ["node", "apps/web/server.js"]
