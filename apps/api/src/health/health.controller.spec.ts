@@ -37,4 +37,13 @@ describe("GET /health", () => {
     const res = await request(app.getHttpServer()).get("/health").expect(503);
     expect(res.body.checks.redis).toBe("error");
   });
+
+  it("answers liveness without touching dependencies", async () => {
+    prisma.$queryRaw.mockClear().mockRejectedValue(new Error("down"));
+    redis.ping.mockClear().mockRejectedValue(new Error("down"));
+    const res = await request(app.getHttpServer()).get("/health/live").expect(200);
+    expect(res.body).toEqual({ status: "ok", checks: {} });
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    expect(redis.ping).not.toHaveBeenCalled();
+  });
 });
