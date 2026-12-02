@@ -6,6 +6,7 @@
     "build": "nest build",
     "dev": "nest start --watch",
     "start": "node --env-file-if-exists=../../.env dist/main.js",
+    "seed": "node --env-file-if-exists=../../.env dist/demo/seed.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "jest",
     "test:integration": "jest -c jest.integration.config.js --runInBand"
