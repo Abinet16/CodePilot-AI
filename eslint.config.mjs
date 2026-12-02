@@ -21,6 +21,17 @@ export default tseslint.config(
     rules: { "@typescript-eslint/no-require-imports": "off" },
   },
   {
+    // antd's index module runs code on import, so bundlers cannot tree-shake it and one
+    // `import { Button } from "antd"` ships every component. Import each from antd/es/<component>.
+    files: ["apps/web/src/**/*.ts", "apps/web/src/**/*.tsx"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        { paths: [{ name: "antd", message: "Import from antd/es/<component> (types may come from antd).", allowTypeImports: true }] },
+      ],
+    },
+  },
+  {
     // NestJS relies on runtime class references for dependency injection.
     files: ["apps/api/**/*.ts", "apps/worker/**/*.ts"],
     rules: { "@typescript-eslint/consistent-type-imports": "off" },
