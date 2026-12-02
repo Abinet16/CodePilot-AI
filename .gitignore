@@ -14,3 +14,6 @@ test-results/
 playwright-report/
 # Local Claude Code worktrees
 .claude/worktrees/
+# Production deployment: generated env file, key files, and workspace data
+deploy/secrets/
+deploy/data/
