@@ -24,6 +24,8 @@ export interface SeedOptions {
 export function parseSeedArgs(argv: string[]): SeedOptions | { help: true } {
   const options: SeedOptions = { session: false, remove: false, force: false };
   for (const arg of argv) {
+    // `pnpm db:seed -- --session` passes the separator through.
+    if (arg === "--") continue;
     if (arg === "--help" || arg === "-h") return { help: true };
     else if (arg === "--session") options.session = true;
     else if (arg === "--remove") options.remove = true;

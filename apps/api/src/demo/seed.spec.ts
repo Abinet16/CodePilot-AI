@@ -9,6 +9,7 @@ describe("demo seed arguments", () => {
     expect(parseSeedArgs(["--session", "--force"])).toEqual({ session: true, remove: false, force: true });
     expect(parseSeedArgs(["--remove"])).toEqual({ session: false, remove: true, force: false });
     expect(parseSeedArgs(["--help"])).toEqual({ help: true });
+    expect(parseSeedArgs(["--", "--session"])).toEqual({ session: true, remove: false, force: false });
   });
 
   it.each([["--sesion"], ["session"], ["--force=true"]])("rejects unknown argument %s", (arg) => {
