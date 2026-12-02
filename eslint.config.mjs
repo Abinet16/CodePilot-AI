@@ -6,6 +6,10 @@ export default tseslint.config(
     // .claude/ holds local Claude Code worktrees: full copies of the repo that must not be linted twice.
     ignores: ["**/dist/**", "**/.next/**", "**/node_modules/**", "**/coverage/**", "**/next-env.d.ts", ".claude/**", "**/test-results/**"],
   },
+  {
+    // Benchmark fixtures are deliberately buggy (and one carries a prompt injection); they are data, not code.
+    ignores: ["tests/agent-evals/cases/**"],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
