@@ -343,6 +343,34 @@ describe("worker failure and recovery (PostgreSQL, git, BullMQ)", () => {
     expect(readdirSync(root)).toEqual([]);
   });
 
+  it("deletes the pushed branch when the task is cancelled before the PR is opened", async () => {
+    const taskId = await createTask();
+    const github = new FakePullRequestGitHub(fixture.dir);
+    const normal = stages(new ScriptedModel([planAnswer, patchAnswer]), github);
+    expect(await processor(normal)(delivery(taskId, "start"))).toEqual({ status: "AWAITING_PLAN_APPROVAL" });
+    await prisma.implementationPlan.updateMany({ where: { taskId, version: 1 }, data: { status: "APPROVED", approvedAt: new Date(), reviewedById: userId } });
+    await states.transition(taskId, TaskStatus.AWAITING_PLAN_APPROVAL, TaskStatus.GENERATING_PATCH);
+    expect(await processor(normal)(delivery(taskId, "plan-v1-approved"))).toEqual({ status: "READY_FOR_REVIEW" });
+    await states.transition(taskId, TaskStatus.READY_FOR_REVIEW, TaskStatus.OPENING_PR);
+    const patch = await prisma.patch.findFirstOrThrow({ where: { taskId } });
+
+    // The user cancels while the branch is pushed and the PR request is in flight; the request then fails.
+    github.createPullRequest = async () => {
+      await states.transition(taskId, TaskStatus.OPENING_PR, TaskStatus.CANCELLED);
+      await new Promise((r) => setTimeout(r, 300));
+      throw new Error("The operation was aborted");
+    };
+    await processor(normal)(delivery(taskId, "pr-v1"));
+
+    expect(await status(taskId)).toBe("CANCELLED");
+    // The job returns as soon as it sees the cancellation; the stage finishes its cleanup right after.
+    await until(async () => remoteBranches().every((b) => !b.startsWith(`${patch.branchName} `)), "the pushed branch to be deleted");
+    await until(async () => readdirSync(root).length === 0, "the workspace to be removed");
+    expect(github.calls).toContain(`deleteBranch ${patch.branchName}`);
+    expect(await prisma.pullRequest.count({ where: { taskId } })).toBe(0);
+    expect(await status(taskId)).toBe("CANCELLED");
+  });
+
   const describeWithRedis = redisImagePresent() ? describe : describe.skip;
 
   describeWithRedis(`with a real Redis (${REDIS_IMAGE} in a container this suite owns)`, () => {
