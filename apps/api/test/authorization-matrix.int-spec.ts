@@ -171,6 +171,8 @@ describe("authorization matrix over every API route (PostgreSQL)", () => {
 
   const matrix: Record<string, RouteCase> = {
     "GET /api/health": { access: { kind: "public", anonymous: 200 }, target: async () => ({ path: "/api/health" }), ok: 200 },
+    // Liveness for orchestrators: public, returns no data, and answers whatever the database and Redis do.
+    "GET /api/health/live": { access: { kind: "public", anonymous: 200 }, target: async () => ({ path: "/api/health/live" }), ok: 200 },
     "GET /api/auth/github/login": { access: { kind: "public", anonymous: 302 }, target: async () => ({ path: "/api/auth/github/login" }), ok: 302 },
     // Without the state cookie from /login, the callback refuses before talking to GitHub.
     "GET /api/auth/github/callback": {
