@@ -22,7 +22,8 @@ packages/observability Structured JSON logging with request/task context, OpenTe
 packages/config        Shared tsconfig and Jest preset
 services/sandbox-runner  Isolated, resource-limited Docker execution of configured check commands
 prisma/                Schema and migrations
-docs/                  Architecture, data model, threat model, ADRs
+tests/agent-evals      Benchmark fixture repositories for the evaluation harness (apps/worker/eval)
+docs/                  Architecture, data model, threat model, ADRs, evaluation results
 ```
 
 ## Getting started
@@ -88,6 +89,17 @@ pnpm --filter @codepilot/web test:e2e   # builds the web app and runs Playwright
 The first end-to-end run needs a browser: `pnpm --filter @codepilot/web exec playwright install chromium`.
 
 CI (`.github/workflows/ci.yml`) runs all of the above, plus a schema-drift check and `pnpm audit`.
+
+## Evaluation
+
+`pnpm eval` runs a ten-case benchmark through the real pipeline stages (fake GitHub, local fixture repositories, the Docker sandbox) and reports success, safety, tokens, cost, and latency per model:
+
+```bash
+pnpm eval --target ollama:qwen2.5-coder:1.5b   # free, local; needs PostgreSQL and the sandbox image
+pnpm eval --verify --sandbox                   # dataset integrity only, no model
+```
+
+See [docs/evaluation/README.md](docs/evaluation/README.md) for the method, metrics, and the committed results, and [ADR 0013](docs/decisions/0013-agent-evaluation.md).
 
 ## Safety principles
 
