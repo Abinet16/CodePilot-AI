@@ -21,6 +21,7 @@ import { API_CONFIG, ApiConfig, githubSettings } from "../config";
 import { GITHUB_API, GitHubApi, GitHubApiError } from "../github/github.client";
 import { InstallationSyncService } from "../github/installation-sync.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { RateLimit } from "../rate-limit/rate-limit.decorator";
 import { decodeOAuthState, encodeOAuthState, sanitizeReturnTo } from "./oauth-state";
 import { AuthUser, CurrentUser, SessionGuard } from "./session.guard";
 import { SessionService } from "./session.service";
@@ -53,6 +54,7 @@ export class AuthController {
   }
 
   @Get("github/login")
+  @RateLimit("auth")
   login(@Query("returnTo") returnTo: unknown, @Res() res: Response): void {
     const settings = githubSettings(this.config);
     if (!settings) throw new ServiceUnavailableException("GitHub App is not configured on this server");
@@ -71,6 +73,7 @@ export class AuthController {
   }
 
   @Get("github/callback")
+  @RateLimit("auth")
   async callback(
     @Query("code") code: unknown,
     @Query("state") state: unknown,

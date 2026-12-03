@@ -2,6 +2,29 @@ import { z } from "zod";
 
 /** Treats `KEY=` lines in .env as unset rather than as an empty string. */
 const optionalString = z.preprocess((v) => (v === "" ? undefined : v), z.string().min(1).optional());
+const positiveInt = z.preprocess((v) => (v === "" ? undefined : v), z.coerce.number().int().positive().optional());
+const booleanFlag = z.preprocess((v) => (v === "" ? undefined : v), z.enum(["true", "false"]).transform((v) => v === "true").optional());
+
+/**
+ * Express's trust proxy setting: unset or "false" trusts nobody; a number trusts
+ * that many hops; otherwise a comma-separated list of addresses, subnets, or
+ * Express's names (loopback, linklocal, uniquelocal). "true" (trust every hop)
+ * is refused because it lets any client choose its own IP.
+ */
+const trustProxy = z
+  .preprocess((v) => (v === "" ? undefined : v), z.string().optional())
+  .transform((v, ctx): false | number | string[] => {
+    if (v === undefined || v === "false" || v === "0") return false;
+    if (/^\d+$/.test(v)) return Number(v);
+    if (v === "true") {
+      ctx.addIssue({ code: "custom", message: 'use a hop count or proxy addresses, not "true" (which trusts any client-supplied X-Forwarded-For)' });
+      return z.NEVER;
+    }
+    return v
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  });
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -18,6 +41,26 @@ const EnvSchema = z.object({
   GITHUB_CLIENT_ID: optionalString,
   GITHUB_CLIENT_SECRET: optionalString,
   GITHUB_WEBHOOK_SECRET: optionalString,
+
+  /**
+   * Express "trust proxy": which X-Forwarded-For hops to believe when deriving
+   * the client IP (used to key anonymous rate limits). Off by default, so a
+   * client cannot pick its own IP; set it only behind proxies that overwrite
+   * or append to X-Forwarded-For.
+   */
+  TRUST_PROXY: trustProxy,
+  RATE_LIMIT_ENABLED: booleanFlag.default(true),
+  RATE_LIMIT_WINDOW_SECONDS: positiveInt.default(60),
+  /** Requests per window per user (signed in) or per IP, on routes without a stricter limit. */
+  RATE_LIMIT_DEFAULT: positiveInt.default(300),
+  /** GitHub sign-in: GET /auth/github/login and /auth/github/callback, per IP. */
+  RATE_LIMIT_AUTH: positiveInt.default(20),
+  /** POST /tasks. */
+  RATE_LIMIT_TASK_CREATE: positiveInt.default(20),
+  /** Plan approve and request-changes, and opening a pull request. */
+  RATE_LIMIT_TASK_ACTIONS: positiveInt.default(30),
+  /** POST /github/webhooks, per IP. Generous: signatures, not limits, are the control there. */
+  RATE_LIMIT_WEBHOOKS: positiveInt.default(600),
 });
 
 export type ApiConfig = z.infer<typeof EnvSchema>;

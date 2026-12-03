@@ -19,6 +19,11 @@ export class RedisShutdown implements OnApplicationShutdown {
 
   async onApplicationShutdown(): Promise<void> {
     if (this.redis.status === "wait" || this.redis.status === "end") return;
+    // QUIT would wait in the offline queue for a reconnect that may never come.
+    if (this.redis.status !== "ready") {
+      this.redis.disconnect();
+      return;
+    }
     await this.redis.quit().catch(() => this.redis.disconnect());
   }
 }
