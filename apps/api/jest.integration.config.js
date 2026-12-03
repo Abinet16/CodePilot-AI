@@ -8,6 +8,10 @@ try {
 }
 // Request logs would bury test output; set LOG_LEVEL to see them.
 process.env.LOG_LEVEL ??= "silent";
+// Suites share Redis and 127.0.0.1, and sign in and call routes many times a minute; the limiter
+// still runs (and must allow them) but with limits no suite reaches. The rate-limit suite sets
+// its own small limits on its own app.
+for (const name of ["DEFAULT", "AUTH", "TASK_CREATE", "TASK_ACTIONS", "WEBHOOKS"]) process.env[`RATE_LIMIT_${name}`] ??= "100000";
 
 module.exports = {
   ...require("@codepilot/config/jest.preset.js"),
