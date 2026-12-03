@@ -1,3 +1,4 @@
+import { HttpException } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { jsonBodiesOnly } from "./json-only";
 
@@ -11,15 +12,25 @@ function call(method: string, headers: Record<string, string>) {
 
 describe("jsonBodiesOnly", () => {
   it("passes JSON bodies, bodiless mutations, and reads", () => {
-    expect(call("POST", { "content-type": "application/json", "content-length": "2" }).next).toHaveBeenCalled();
-    expect(call("POST", {}).next).toHaveBeenCalled();
-    expect(call("GET", { "content-type": "text/plain", "content-length": "5" }).next).toHaveBeenCalled();
+    for (const { next } of [
+      call("POST", { "content-type": "application/json", "content-length": "2" }),
+      call("POST", {}),
+      call("GET", { "content-type": "text/plain", "content-length": "5" }),
+    ]) {
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(next).toHaveBeenCalledWith();
+    }
   });
 
   it.each(["application/x-www-form-urlencoded", "multipart/form-data; boundary=x", "text/plain"])("refuses a %s body with 415", (type) => {
     const { next, res } = call("POST", { "content-type": type, "content-length": "10" });
-    expect(next).not.toHaveBeenCalled();
-    expect(res.status).toHaveBeenCalledWith(415);
-    expect(call("PUT", { "content-type": type, "transfer-encoding": "chunked" }).next).not.toHaveBeenCalled();
+    // The refusal is handed to the error pipeline (which writes the ApiError envelope), never to a route.
+    expect(next).toHaveBeenCalledTimes(1);
+    const err = next.mock.calls[0][0] as HttpException;
+    expect(err).toBeInstanceOf(HttpException);
+    expect(err.getStatus()).toBe(415);
+    expect(res.status).not.toHaveBeenCalled();
+    const chunked = call("PUT", { "content-type": type, "transfer-encoding": "chunked" }).next;
+    expect((chunked.mock.calls[0][0] as HttpException).getStatus()).toBe(415);
   });
 });
