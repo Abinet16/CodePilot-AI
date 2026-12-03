@@ -1,5 +1,6 @@
 import { Controller, Get, HttpStatus, Res } from "@nestjs/common";
 import type { HealthResponse } from "@codepilot/contracts";
+import { SkipThrottle } from "@nestjs/throttler";
 import type { Response } from "express";
 import Redis from "ioredis";
 import { PrismaService } from "../prisma/prisma.service";
@@ -17,6 +18,8 @@ export const PROBE_TIMEOUT_MS = 2_000;
  * Redis answer. GET /health/live is liveness: the process answers, whatever
  * its dependencies do, so an orchestrator restarts it only when it is stuck.
  */
+// Orchestrators probe health every few seconds; it is never rate-limited.
+@SkipThrottle()
 @Controller("health")
 export class HealthController {
   constructor(

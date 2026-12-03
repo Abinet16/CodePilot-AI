@@ -12,10 +12,12 @@ import {
 } from "@nestjs/common";
 import type { Request } from "express";
 import { API_CONFIG, ApiConfig, githubSettings } from "../config";
+import { RateLimit } from "../rate-limit/rate-limit.decorator";
 import { WebhookOutcome, WebhookService } from "./webhook.service";
 import { verifyWebhookSignature } from "./webhook-signature";
 
 @Controller("github/webhooks")
+@RateLimit("webhooks")
 export class WebhooksController {
   private readonly secret: string | null;
 

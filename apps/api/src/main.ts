@@ -11,6 +11,8 @@ import type { ApiConfig } from "./config";
 import { API_CONFIG } from "./config";
 
 export function configureApp(app: NestExpressApplication): void {
+  // Which X-Forwarded-For hops decide req.ip (the key of anonymous rate limits). Off unless configured.
+  app.set("trust proxy", app.get<ApiConfig>(API_CONFIG).TRUST_PROXY);
   // Before routing, so every request (including rejected ones) gets an id, a span, and a log line.
   app.use(requestContext(apiLogger()));
   // JSON bodies only: what a cross-site form can send (urlencoded, multipart, text) never reaches a route.

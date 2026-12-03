@@ -16,6 +16,7 @@ import {
 } from "@codepilot/contracts";
 import { AuthUser, CurrentUser, SessionGuard } from "../auth/session.guard";
 import { ZodBodyPipe } from "../common/zod-body.pipe";
+import { RateLimit } from "../rate-limit/rate-limit.decorator";
 import { TasksService } from "./tasks.service";
 
 @Controller("tasks")
@@ -24,6 +25,7 @@ export class TasksController {
   constructor(private readonly tasks: TasksService) {}
 
   @Post()
+  @RateLimit("task-create")
   create(@CurrentUser() user: AuthUser, @Body(new ZodBodyPipe(CreateTaskRequestSchema)) body: CreateTaskRequest): Promise<TaskDetail> {
     return this.tasks.create(user.id, body);
   }
@@ -54,6 +56,7 @@ export class TasksController {
   }
 
   @Post(":id/plan/approve")
+  @RateLimit("task-actions")
   @HttpCode(200)
   approvePlan(
     @CurrentUser() user: AuthUser,
@@ -64,6 +67,7 @@ export class TasksController {
   }
 
   @Post(":id/plan/request-changes")
+  @RateLimit("task-actions")
   @HttpCode(200)
   requestPlanChanges(
     @CurrentUser() user: AuthUser,
@@ -74,6 +78,7 @@ export class TasksController {
   }
 
   @Post(":id/pull-request")
+  @RateLimit("task-actions")
   @HttpCode(200)
   openPullRequest(
     @CurrentUser() user: AuthUser,
