@@ -1,6 +1,12 @@
 "use client";
 
 import type { CheckKind, RepositoryChecks, RepositoryChecksResponse } from "@codepilot/contracts";
+import Alert from "antd/es/alert";
+import Button from "antd/es/button";
+import Checkbox from "antd/es/checkbox";
+import Input from "antd/es/input";
+import InputNumber from "antd/es/input-number";
+import Select from "antd/es/select";
 import { useState } from "react";
 
 interface Row {
@@ -82,92 +88,98 @@ export function ChecksForm({
   const disabled = !canEdit || pending;
 
   return (
-    <div className="form">
+    <div className="grid grid-cols-1 gap-4">
       {suggested && canEdit && (
-        <p className="small">
-          <button className="button secondary" type="button" onClick={() => setForm(toForm(suggested))} disabled={disabled}>
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <Button onClick={() => setForm(toForm(suggested))} disabled={disabled}>
             Use detected checks
-          </button>{" "}
-          <span className="muted">From the package.json scripts of the latest analyzed commit. Review them before saving.</span>
-        </p>
+          </Button>
+          <span className="text-muted">From the package.json scripts of the latest analyzed commit. Review them before saving.</span>
+        </div>
       )}
 
-      <h3 className="small">Install</h3>
-      <label className="inline small">
-        <input
-          type="checkbox"
-          checked={form.install.enabled}
-          disabled={disabled}
-          onChange={(e) => setForm((f) => ({ ...f, install: { ...f.install, enabled: e.target.checked } }))}
-        />
+      <h3 className="m-0 text-sm font-semibold">Install</h3>
+      <Checkbox
+        checked={form.install.enabled}
+        disabled={disabled}
+        onChange={(e) => setForm((f) => ({ ...f, install: { ...f.install, enabled: e.target.checked } }))}
+      >
         Install dependencies first (npm, pnpm, or yarn with --ignore-scripts)
-      </label>
+      </Checkbox>
       {form.install.enabled && (
-        <div className="check-row">
-          <input
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            className="min-w-60 flex-1"
             value={form.install.command}
             disabled={disabled}
+            aria-label="Install command"
             placeholder="pnpm install --frozen-lockfile --ignore-scripts"
             onChange={(e) => setForm((f) => ({ ...f, install: { ...f.install, command: e.target.value } }))}
           />
-          <input
-            type="number"
+          <InputNumber
             min={1}
             max={15}
             value={form.install.timeoutMinutes}
             disabled={disabled}
             aria-label="Install timeout in minutes"
-            onChange={(e) => setForm((f) => ({ ...f, install: { ...f.install, timeoutMinutes: Number(e.target.value) } }))}
+            suffix="min"
+            onChange={(v) => setForm((f) => ({ ...f, install: { ...f.install, timeoutMinutes: Number(v ?? 1) } }))}
           />
-          <span className="muted small">min</span>
         </div>
       )}
 
-      <h3 className="small">Checks, in order</h3>
-      {form.checks.length === 0 && <p className="muted small">No checks yet.</p>}
+      <h3 className="m-0 text-sm font-semibold">Checks, in order</h3>
+      {form.checks.length === 0 && <p className="m-0 text-sm text-muted">No checks yet.</p>}
       {form.checks.map((row, i) => (
-        <div key={i} className="check-row">
-          <input value={row.id} disabled={disabled} aria-label="Check id" placeholder="test" onChange={(e) => updateRow(i, { id: e.target.value })} />
-          <select value={row.kind} disabled={disabled} aria-label="Check kind" onChange={(e) => updateRow(i, { kind: e.target.value as CheckKind })}>
-            {kinds.map((k) => (
-              <option key={k}>{k}</option>
-            ))}
-          </select>
-          <input value={row.command} disabled={disabled} aria-label="Command" placeholder="pnpm run test" onChange={(e) => updateRow(i, { command: e.target.value })} />
-          <input
-            type="number"
+        <div key={i} className="flex flex-wrap items-center gap-2">
+          <Input className="w-32" value={row.id} disabled={disabled} aria-label="Check id" placeholder="test" onChange={(e) => updateRow(i, { id: e.target.value })} />
+          <Select
+            className="w-32"
+            value={row.kind}
+            disabled={disabled}
+            aria-label="Check kind"
+            options={kinds.map((k) => ({ value: k, label: k }))}
+            onChange={(kind: CheckKind) => updateRow(i, { kind })}
+          />
+          <Input
+            className="min-w-48 flex-1"
+            value={row.command}
+            disabled={disabled}
+            aria-label="Command"
+            placeholder="pnpm run test"
+            onChange={(e) => updateRow(i, { command: e.target.value })}
+          />
+          <InputNumber
             min={1}
             max={15}
             value={row.timeoutMinutes}
             disabled={disabled}
             aria-label="Timeout in minutes"
-            onChange={(e) => updateRow(i, { timeoutMinutes: Number(e.target.value) })}
+            suffix="min"
+            onChange={(v) => updateRow(i, { timeoutMinutes: Number(v ?? 1) })}
           />
-          <span className="muted small">min</span>
           {canEdit && (
-            <button className="button secondary" type="button" disabled={disabled} onClick={() => setForm((f) => ({ ...f, checks: f.checks.filter((_, j) => j !== i) }))}>
+            <Button disabled={disabled} onClick={() => setForm((f) => ({ ...f, checks: f.checks.filter((_, j) => j !== i) }))}>
               Remove
-            </button>
+            </Button>
           )}
         </div>
       ))}
 
       {canEdit && (
-        <div className="toggle">
-          <button
-            className="button secondary"
-            type="button"
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
             disabled={disabled || form.checks.length >= 10}
             onClick={() => setForm((f) => ({ ...f, checks: [...f.checks, { id: "", kind: "test", command: "", timeoutMinutes: 10 }] }))}
           >
             Add check
-          </button>
-          <button className="button" type="button" disabled={disabled || form.checks.length === 0} onClick={save}>
+          </Button>
+          <Button type="primary" loading={pending} disabled={disabled || form.checks.length === 0} onClick={save}>
             {pending ? "Saving…" : "Save checks"}
-          </button>
-          {message && <span className={message.ok ? "ok small" : "bad small"}>{message.text}</span>}
+          </Button>
         </div>
       )}
+      {message && <Alert type={message.ok ? "success" : "error"} showIcon title={message.text} />}
     </div>
   );
 }

@@ -1,11 +1,17 @@
 "use client";
 
-import type { IssueSummary, RepositorySummary, TaskDetail } from "@codepilot/contracts";
+import type { IssueSummary, TaskDetail } from "@codepilot/contracts";
+import Alert from "antd/es/alert";
+import Button from "antd/es/button";
+import Card from "antd/es/card";
+import Form from "antd/es/form";
+import Input from "antd/es/input";
+import Select from "antd/es/select";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 
 interface Props {
-  repositories: RepositorySummary[];
+  repositories: Array<{ id: string; fullName: string }>;
   selectedId: string;
   issues: IssueSummary[];
 }
@@ -17,8 +23,7 @@ export function NewTaskForm({ repositories, selectedId, issues }: Props) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  async function submit() {
     setPending(true);
     setError(null);
     const res = await fetch("/api/tasks", {
@@ -40,47 +45,43 @@ export function NewTaskForm({ repositories, selectedId, issues }: Props) {
   }
 
   return (
-    <form className="card form" onSubmit={submit}>
-      <label>
-        Repository
-        <select value={selectedId} onChange={(e) => router.push(`/tasks/new?repositoryId=${e.target.value}`)}>
-          {repositories.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.fullName}
-            </option>
-          ))}
-        </select>
-      </label>
+    <Card>
+      <Form layout="vertical" onFinish={submit} requiredMark={false}>
+        <Form.Item label="Repository" htmlFor="task-repository">
+          <Select
+            id="task-repository"
+            value={selectedId}
+            options={repositories.map((r) => ({ value: r.id, label: r.fullName }))}
+            onChange={(id: string) => router.push(`/tasks/new?repositoryId=${id}`)}
+          />
+        </Form.Item>
 
-      <label>
-        Issue <span className="muted small">(optional)</span>
-        <select value={issueId} onChange={(e) => setIssueId(e.target.value)}>
-          <option value="">No issue: describe the task below</option>
-          {issues.map((i) => (
-            <option key={i.id} value={i.id}>
-              #{i.number} {i.title}
-            </option>
-          ))}
-        </select>
-      </label>
+        <Form.Item label="Issue" htmlFor="task-issue" extra="Optional">
+          <Select
+            id="task-issue"
+            value={issueId}
+            showSearch={{ optionFilterProp: "label" }}
+            options={[{ value: "", label: "No issue: describe the task below" }, ...issues.map((i) => ({ value: i.id, label: `#${i.number} ${i.title}` }))]}
+            onChange={(id: string) => setIssueId(id)}
+          />
+        </Form.Item>
 
-      <label>
-        Description {issueId && <span className="muted small">(optional with an issue)</span>}
-        <textarea
-          rows={6}
-          maxLength={10_000}
-          value={description}
-          placeholder="What should change? Mention files or functions if you know them, e.g. `paginate` in src/pagination.ts"
-          onChange={(e) => setDescription(e.target.value)}
-        />
-      </label>
+        <Form.Item label="Description" htmlFor="task-description" extra={issueId ? "Optional with an issue" : "At least 10 characters"}>
+          <Input.TextArea
+            id="task-description"
+            rows={6}
+            maxLength={10_000}
+            value={description}
+            placeholder="What should change? Mention files or functions if you know them, e.g. `paginate` in src/pagination.ts"
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </Form.Item>
 
-      {error && <p className="bad small">{error}</p>}
-      <div>
-        <button className="button" type="submit" disabled={pending || (!issueId && description.trim().length < 10)}>
+        {error && <Alert className="mb-4" type="error" showIcon title={error} />}
+        <Button type="primary" htmlType="submit" loading={pending} disabled={!issueId && description.trim().length < 10}>
           {pending ? "Starting…" : "Start task"}
-        </button>
-      </div>
-    </form>
+        </Button>
+      </Form>
+    </Card>
   );
 }

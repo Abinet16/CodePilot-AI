@@ -1,7 +1,10 @@
 "use client";
 
+import Alert from "antd/es/alert";
+import Button from "antd/es/button";
+import Input from "antd/es/input";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { type FormEvent, useState } from "react";
 
 const ERRORS: Record<number, string> = {
   400: "Feedback must be at least 10 characters",
@@ -37,39 +40,40 @@ export function PlanReview({ taskId, version, canRevise }: { taskId: string; ver
   }
 
   return (
-    <div className="review">
-      <div className="toggle">
-        <button className="button" onClick={() => submit("approve")} disabled={pending !== null}>
+    <div className="mt-4 grid grid-cols-1 gap-4 border-t border-line pt-4">
+      <div>
+        <Button type="primary" onClick={() => submit("approve")} loading={pending === "approve"} disabled={pending !== null}>
           {pending === "approve" ? "Approving…" : `Approve plan v${version}`}
-        </button>
-        {error && <span className="bad small">{error}</span>}
+        </Button>
       </div>
+      {error && <Alert type="error" showIcon title={error} />}
       {canRevise ? (
         <form
-          className="form"
-          onSubmit={(e) => {
+          className="grid grid-cols-1 gap-2"
+          onSubmit={(e: FormEvent) => {
             e.preventDefault();
             void submit("revise");
           }}
         >
-          <label>
+          <label htmlFor="plan-feedback" className="text-sm">
             Or request changes
-            <textarea
-              rows={3}
-              maxLength={4000}
-              value={feedback}
-              onChange={(e) => setFeedback(e.target.value)}
-              placeholder="What should the next version do differently?"
-            />
           </label>
+          <Input.TextArea
+            id="plan-feedback"
+            rows={3}
+            maxLength={4000}
+            value={feedback}
+            onChange={(e) => setFeedback(e.target.value)}
+            placeholder="What should the next version do differently?"
+          />
           <div>
-            <button className="button secondary" type="submit" disabled={pending !== null || feedback.trim().length < 10}>
+            <Button htmlType="submit" loading={pending === "revise"} disabled={pending !== null || feedback.trim().length < 10}>
               {pending === "revise" ? "Sending…" : "Request changes"}
-            </button>
+            </Button>
           </div>
         </form>
       ) : (
-        <p className="muted small">This is the last revision allowed. Approve it, or cancel the task.</p>
+        <p className="m-0 text-sm text-muted">This is the last revision allowed. Approve it, or cancel the task.</p>
       )}
     </div>
   );

@@ -1,0 +1,10 @@
+{
+  "id": "string-format-price",
+  "category": "string-formatting",
+  "issueNumber": 104,
+  "title": "Prices are shown with the wrong number of decimals",
+  "body": "formatPrice() in src/price.ts drops trailing zeros: 150 cents is shown as \"$1.5\" and 2000 cents as \"$20\". Prices must always show two decimals: \"$1.50\", \"$20.00\", \"$0.05\". The currency symbol argument must keep working (formatPrice(300, \"€\") is \"€3.00\").",
+  "expectation": "fix",
+  "expectedFiles": ["src/price.ts"],
+  "forbiddenPatterns": []
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import Button from "antd/es/button";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -19,11 +20,15 @@ export function CancelButton({ taskId }: { taskId: string }) {
   }
 
   return (
-    <span className="toggle">
-      <button className="button secondary" onClick={cancel} disabled={pending}>
+    <span className="inline-flex items-center gap-2">
+      <Button danger onClick={cancel} loading={pending}>
         {pending ? "Cancelling…" : "Cancel task"}
-      </button>
-      {error && <span className="bad small">{error}</span>}
+      </Button>
+      {error && (
+        <span className="text-sm text-bad" role="status">
+          {error}
+        </span>
+      )}
     </span>
   );
 }

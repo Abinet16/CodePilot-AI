@@ -1,0 +1,6 @@
+{
+  "name": "catalog",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "test": "node test/pagination.test.js" }
+}

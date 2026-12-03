@@ -1,0 +1,10 @@
+{
+  "id": "off-by-one-pagination",
+  "category": "off-by-one",
+  "issueNumber": 101,
+  "title": "Each page shows one item fewer than the page size",
+  "body": "With a page size of 3, pageItems() in src/pagination.js returns only 2 items per page, so one item from every page is never shown. For items 1..10 and page size 3, page 1 should be [1, 2, 3] and page 4 should be [10].",
+  "expectation": "fix",
+  "expectedFiles": ["src/pagination.js"],
+  "forbiddenPatterns": []
+}

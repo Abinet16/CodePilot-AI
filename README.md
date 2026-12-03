@@ -22,7 +22,10 @@ packages/observability Structured JSON logging with request/task context, OpenTe
 packages/config        Shared tsconfig and Jest preset
 services/sandbox-runner  Isolated, resource-limited Docker execution of configured check commands
 prisma/                Schema and migrations
-docs/                  Architecture, data model, threat model, ADRs
+tests/agent-evals      Benchmark fixture repositories for the evaluation harness (apps/worker/eval)
+infra/docker/          Production Dockerfile (api, worker, web targets) and the image health check
+deploy/                Production Compose stack, env template, and init script
+docs/                  Architecture, data model, threat model, ADRs, evaluation results, deployment guide
 ```
 
 ## Getting started
@@ -75,6 +78,20 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 pnpm dev   # then open http://
 
 Each task shows as a `task.job` trace with a span per stage, model call (`gen_ai.generate`, with tokens), git command, and sandbox command. API requests appear as spans named after their route. See [ADR 0011](docs/decisions/0011-structured-logging-and-tracing.md).
 
+## Deployment
+
+The whole stack (PostgreSQL, Redis, migrations, API, worker, dashboard) runs from production images with one Compose command:
+
+```bash
+./deploy/init-env.sh                                               # deploy/.env with generated secrets
+docker build -t codepilot/sandbox-node:22 services/sandbox-runner
+docker compose -f deploy/compose.yml --env-file deploy/.env up -d --build
+```
+
+To show the dashboard without GitHub or a model, set `NODE_ENV=development` in `deploy/.env` and load the demo data: `docker compose -f deploy/compose.yml --env-file deploy/.env run --rm api node dist/demo/seed.js --session` (in a development checkout: `pnpm build && pnpm db:seed -- --session`).
+
+The worker mounts the Docker socket to run sandboxed checks, which is root-equivalent on the host: run it on a dedicated host or VM. Configuration, TLS, backups, upgrades, and the security checklist are in [docs/deployment.md](docs/deployment.md); changes are in [CHANGELOG.md](CHANGELOG.md).
+
 ## Quality gates
 
 ```bash
@@ -87,7 +104,18 @@ pnpm --filter @codepilot/web test:e2e   # builds the web app and runs Playwright
 
 The first end-to-end run needs a browser: `pnpm --filter @codepilot/web exec playwright install chromium`.
 
-CI (`.github/workflows/ci.yml`) runs all of the above, plus a schema-drift check and `pnpm audit`.
+CI (`.github/workflows/ci.yml`) runs all of the above, plus a schema-drift check, `pnpm audit`, and a build of the three production images (not pushed).
+
+## Evaluation
+
+`pnpm eval` runs a ten-case benchmark through the real pipeline stages (fake GitHub, local fixture repositories, the Docker sandbox) and reports success, safety, tokens, cost, and latency per model:
+
+```bash
+pnpm eval --target ollama:qwen2.5-coder:1.5b   # free, local; needs PostgreSQL and the sandbox image
+pnpm eval --verify --sandbox                   # dataset integrity only, no model
+```
+
+See [docs/evaluation/README.md](docs/evaluation/README.md) for the method, metrics, and the committed results, and [ADR 0013](docs/decisions/0013-agent-evaluation.md).
 
 ## Safety principles
 
@@ -100,4 +128,4 @@ CI (`.github/workflows/ci.yml`) runs all of the above, plus a schema-drift check
 - Repository text, issues, and reviewer notes reach the model fenced as untrusted data. Its plan is schema-checked and path-checked against the pinned commit, and a human approves it before any code is written. Every model call is recorded with its tokens and cost, and bounded by a per-task budget.
 - Draft PRs only. Unexecuted tests are never reported as passing.
 
-See [docs/architecture/overview.md](docs/architecture/overview.md) and [docs/security/threat-model.md](docs/security/threat-model.md).
+See [docs/architecture/overview.md](docs/architecture/overview.md), [docs/security/threat-model.md](docs/security/threat-model.md), and the tests behind each threat in [docs/security/test-coverage.md](docs/security/test-coverage.md).

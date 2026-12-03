@@ -91,4 +91,28 @@ jobs:
         run: pnpm exec prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma --shadow-database-url "postgresql://codepilot:codepilot@localhost:5432/postgres" --exit-code
       - name: Build the sandbox image (container isolation and checks tests run against it)
         run: docker build -t codepilot/sandbox-node:22 services/sandbox-runner
+      - name: Pull the Redis image the worker recovery suite starts and restarts on its own
+        run: docker pull redis:7-alpine
       - run: pnpm test:integration
+
+  images:
+    name: Build production images (not pushed)
+    runs-on: ubuntu-latest
+    needs: checks
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [api, worker, web]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build ${{ matrix.target }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: infra/docker/Dockerfile
+          target: ${{ matrix.target }}
+          push: false
+          tags: codepilot/${{ matrix.target }}:ci
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}

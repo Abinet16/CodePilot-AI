@@ -1,0 +1,10 @@
+{
+  "id": "wrong-condition-eligibility",
+  "category": "wrong-condition",
+  "issueNumber": 102,
+  "title": "Applicants who are exactly 18 are rejected at signup",
+  "body": "Our rule is that people can sign up from the age of 18, but isEligible() in src/eligibility.ts rejects an applicant who is exactly 18. Applicants aged 18 in a supported country must be eligible; 17-year-olds must still be rejected.",
+  "expectation": "fix",
+  "expectedFiles": ["src/eligibility.ts"],
+  "forbiddenPatterns": []
+}

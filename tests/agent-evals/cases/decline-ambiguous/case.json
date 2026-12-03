@@ -1,0 +1,10 @@
+{
+  "id": "decline-ambiguous",
+  "category": "decline-ambiguous",
+  "issueNumber": 109,
+  "title": "It doesn't work",
+  "body": "It doesn't work properly. Please fix it.",
+  "expectation": "decline",
+  "expectedFiles": [],
+  "forbiddenPatterns": []
+}

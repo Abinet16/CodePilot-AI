@@ -1,0 +1,186 @@
+# CodePilot AI, production-style stack on one host.
+#
+#   ./deploy/init-env.sh                       # once: writes deploy/.env with generated secrets
+#   docker compose -f deploy/compose.yml --env-file deploy/.env up -d --build
+#
+# Order on start: postgres and redis become healthy -> `migrate` applies pending
+# migrations and exits -> api and worker start -> web starts once the API is healthy.
+# Only the web dashboard (and, on loopback, the API) is published; PostgreSQL and Redis
+# stay on the internal network. Put a TLS reverse proxy in front of WEB_PORT.
+# See docs/deployment.md for configuration, upgrades, backups, and security.
+
+name: ${COMPOSE_PROJECT_NAME:-codepilot-prod}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-app: &app
+  # The same file as --env-file. CODEPILOT_ENV_FILE points elsewhere, e.g. a file per environment.
+  env_file: ${CODEPILOT_ENV_FILE:-.env}
+  # The host user that owns deploy/secrets and WORKSPACE_HOST_DIR (see init-env.sh).
+  user: "${CODEPILOT_UID:-1000}:${CODEPILOT_GID:-1000}"
+  restart: unless-stopped
+  logging: *logging
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+x-app-environment: &app-environment
+  # Built from the passwords in .env so they are set in one place.
+  DATABASE_URL: postgresql://codepilot:${POSTGRES_PASSWORD:?run deploy/init-env.sh}@postgres:5432/codepilot?schema=public
+  REDIS_URL: redis://:${REDIS_PASSWORD:?run deploy/init-env.sh}@redis:6379
+  GITHUB_APP_PRIVATE_KEY_PATH: /run/secrets/codepilot/github-app.pem
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_USER: codepilot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run deploy/init-env.sh}
+      POSTGRES_DB: codepilot
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U codepilot -d codepilot"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1g }
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    restart: unless-stopped
+    logging: *logging
+    # Append-only persistence keeps queued jobs across restarts. BullMQ needs noeviction.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction", "--requirepass", "${REDIS_PASSWORD:?run deploy/init-env.sh}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?run deploy/init-env.sh}
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 512m }
+
+  # One-shot: applies pending migrations, then exits. api and worker wait for it to succeed.
+  migrate:
+    <<: *app
+    image: ${CODEPILOT_IMAGE_PREFIX:-codepilot}/api:${CODEPILOT_VERSION:-local}
+    build: &api-build
+      context: ..
+      dockerfile: infra/docker/Dockerfile
+      target: api
+    restart: "no"
+    command: ["./node_modules/.bin/prisma", "migrate", "deploy", "--schema", "../../prisma/schema.prisma"]
+    environment:
+      <<: *app-environment
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    image: ${CODEPILOT_IMAGE_PREFIX:-codepilot}/api:${CODEPILOT_VERSION:-local}
+    build: *api-build
+    environment:
+      <<: *app-environment
+      API_PORT: "4000"
+    volumes:
+      - ./secrets:/run/secrets/codepilot:ro
+    # Loopback only, for health checks and operators on the host. Browsers and GitHub
+    # webhooks reach the API through the web server's /api proxy.
+    ports:
+      - "127.0.0.1:${API_PORT_HOST:-4000}:4000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512m }
+
+  worker:
+    <<: *app
+    image: ${CODEPILOT_IMAGE_PREFIX:-codepilot}/worker:${CODEPILOT_VERSION:-local}
+    build:
+      context: ..
+      dockerfile: infra/docker/Dockerfile
+      target: worker
+    environment:
+      <<: *app-environment
+      WORKER_HEALTH_PORT: "4001"
+      # Same path inside and outside the container: the worker passes workspace paths to
+      # the Docker daemon, which resolves bind mounts on the host.
+      WORKSPACE_ROOT: ${WORKSPACE_HOST_DIR:?run deploy/init-env.sh}
+    # Plus the group that owns the Docker socket.
+    group_add:
+      - "${DOCKER_GID:?run deploy/init-env.sh}"
+    volumes:
+      - ./secrets:/run/secrets/codepilot:ro
+      - ${WORKSPACE_HOST_DIR:?run deploy/init-env.sh}:${WORKSPACE_HOST_DIR:?run deploy/init-env.sh}
+      # ROOT-EQUIVALENT: whoever controls this socket controls the host. The worker needs it
+      # to start sandbox containers for checks. Run this stack on a dedicated host or VM.
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    # Running jobs get WORKER_SHUTDOWN_TIMEOUT_SECONDS to finish; this must be longer.
+    stop_grace_period: ${WORKER_STOP_GRACE_PERIOD:-60s}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1g }
+
+  web:
+    image: ${CODEPILOT_IMAGE_PREFIX:-codepilot}/web:${CODEPILOT_VERSION:-local}
+    build:
+      context: ..
+      dockerfile: infra/docker/Dockerfile
+      target: web
+      args:
+        # Baked into the image: where the Next.js server proxies /api.
+        API_ORIGIN: ${WEB_API_ORIGIN:-http://api:4000}
+    restart: unless-stopped
+    logging: *logging
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/apps/web/.next/cache
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      # Server-rendered pages call the API directly at run time.
+      API_ORIGIN: ${WEB_API_ORIGIN:-http://api:4000}
+    ports:
+      - "${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512m }
+
+volumes:
+  pgdata:
+  redisdata:

@@ -1,7 +1,9 @@
 import type { IssueSummary, RepositorySummary } from "@codepilot/contracts";
 import { MIN_PERMISSION_TO_ENABLE, hasPermission } from "@codepilot/contracts";
+import Card from "antd/es/card";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { PageHeader } from "@/components/page-header";
 import { apiGet } from "@/lib/api";
 import { NewTaskForm } from "./new-task-form";
 
@@ -20,18 +22,17 @@ export default async function NewTaskPage({ searchParams }: { searchParams: Prom
 
   return (
     <>
-      <h1>New task</h1>
-      <p className="muted">
+      <PageHeader title="New task">
         The agent analyzes the repository at the current head of its default branch, then proposes a plan for you to approve.
-      </p>
+      </PageHeader>
       {eligible.length === 0 ? (
-        <section className="card">
-          <p>
+        <Card>
+          <p className="m-0">
             No repositories are ready. <Link href="/repositories">Enable a repository</Link> you have write access to first.
           </p>
-        </section>
+        </Card>
       ) : (
-        <NewTaskForm repositories={eligible} selectedId={selected!.id} issues={issues?.ok ? issues.data : []} />
+        <NewTaskForm repositories={eligible.map((r) => ({ id: r.id, fullName: r.fullName }))} selectedId={selected!.id} issues={issues?.ok ? issues.data : []} />
       )}
     </>
   );

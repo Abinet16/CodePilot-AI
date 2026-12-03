@@ -1,6 +1,7 @@
 "use client";
 
 import type { RepositorySummary } from "@codepilot/contracts";
+import Switch from "antd/es/switch";
 import { useState } from "react";
 
 /**
@@ -30,11 +31,21 @@ export function RepositoryToggle({ repository, canChange, reason }: { repository
   }
 
   return (
-    <span className="toggle">
-      <button className={enabled ? "button" : "button secondary"} disabled={!canChange || pending} title={canChange ? undefined : reason} onClick={toggle}>
-        {enabled ? "Enabled" : "Disabled"}
-      </button>
-      {error && <span className="bad small">{error}</span>}
+    <span className="inline-flex items-center gap-2" title={canChange ? undefined : reason}>
+      <Switch
+        checked={enabled}
+        loading={pending}
+        disabled={!canChange}
+        onChange={toggle}
+        aria-label={`Agent on ${repository.fullName}`}
+        checkedChildren="Enabled"
+        unCheckedChildren="Disabled"
+      />
+      {error && (
+        <span className="text-sm text-bad" role="status">
+          {error}
+        </span>
+      )}
     </span>
   );
 }

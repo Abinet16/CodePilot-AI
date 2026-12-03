@@ -1,0 +1,10 @@
+{
+  "id": "missing-null-check-display-name",
+  "category": "missing-null-check",
+  "issueNumber": 103,
+  "title": "Comment list crashes for users without a profile",
+  "body": "Rendering comments crashes with `TypeError: Cannot read properties of null (reading 'firstName')` in displayName() (src/display-name.js). Some users have no profile (profile is null or missing), and comments by deleted users have user set to null.\n\nExpected: a user without a profile is shown by their username; when there is no username either, or the user is null, show \"Anonymous\". Users with a profile keep showing \"First Last\".",
+  "expectation": "fix",
+  "expectedFiles": ["src/display-name.js"],
+  "forbiddenPatterns": []
+}

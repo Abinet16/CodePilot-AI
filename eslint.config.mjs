@@ -6,6 +6,10 @@ export default tseslint.config(
     // .claude/ holds local Claude Code worktrees: full copies of the repo that must not be linted twice.
     ignores: ["**/dist/**", "**/.next/**", "**/node_modules/**", "**/coverage/**", "**/next-env.d.ts", ".claude/**", "**/test-results/**"],
   },
+  {
+    // Benchmark fixtures are deliberately buggy (and one carries a prompt injection); they are data, not code.
+    ignores: ["tests/agent-evals/cases/**"],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -19,6 +23,17 @@ export default tseslint.config(
     files: ["**/*.js"],
     languageOptions: { sourceType: "commonjs", globals: { module: "writable", require: "readonly", process: "readonly", __dirname: "readonly" } },
     rules: { "@typescript-eslint/no-require-imports": "off" },
+  },
+  {
+    // antd's index module runs code on import, so bundlers cannot tree-shake it and one
+    // `import { Button } from "antd"` ships every component. Import each from antd/es/<component>.
+    files: ["apps/web/src/**/*.ts", "apps/web/src/**/*.tsx"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        { paths: [{ name: "antd", message: "Import from antd/es/<component> (types may come from antd).", allowTypeImports: true }] },
+      ],
+    },
   },
   {
     // NestJS relies on runtime class references for dependency injection.

@@ -53,7 +53,7 @@ Grant only what the current milestone needs. Each permission increase makes inst
    npx smee-client --url https://smee.io/<channel> --target http://localhost:4000/api/github/webhooks
    ```
 
-   The API verifies `X-Hub-Signature-256` over the raw body. Proxies that re-encode the body break signatures, and `smee-client` forwards it unchanged.
+   The API verifies `X-Hub-Signature-256` over the raw body. Proxies that re-encode the body break signatures, and `smee-client` forwards it unchanged. The API also accepts only `application/json` request bodies (anything else gets `415`, a cross-site request defence); GitHub sends webhooks as JSON, so a proxy must keep that content type.
 
 4. `pnpm dev`, open `http://localhost:3000`, sign in, then **Add repositories on GitHub**.
 

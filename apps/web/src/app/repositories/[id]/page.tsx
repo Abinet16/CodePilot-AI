@@ -1,8 +1,15 @@
 import type { RepositoryDetail } from "@codepilot/contracts";
 import { MIN_PERMISSION_TO_ENABLE, hasPermission } from "@codepilot/contracts";
+import Alert from "antd/es/alert";
+import Descriptions from "antd/es/descriptions";
+import Tag from "antd/es/tag";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { ButtonLink } from "@/components/button-link";
+import { PageHeader } from "@/components/page-header";
+import { Section } from "@/components/section";
+import { StatCard, StatGrid } from "@/components/stat-card";
 import { apiGet } from "@/lib/api";
 import { relativeTime, shortSha } from "@/lib/format";
 import { TaskTable } from "../../tasks/task-table";
@@ -16,112 +23,99 @@ export default async function RepositoryPage({ params }: { params: Promise<{ id:
   const result = await apiGet<RepositoryDetail>(`/repositories/${encodeURIComponent(id)}`);
   if (!result.ok && result.status === 401) redirect(`/api/auth/github/login?returnTo=/repositories/${encodeURIComponent(id)}`);
   if (!result.ok && (result.status === 404 || result.status === 400)) notFound();
-  if (!result.ok) return <p className="bad">Could not load the repository.</p>;
+  if (!result.ok) return <Alert type="error" showIcon title="Could not load the repository." />;
 
   const repo = result.data;
-  const canStart = repo.enabled && repo.installationStatus === "ACTIVE" && hasPermission(repo.permission, MIN_PERMISSION_TO_ENABLE);
+  const canChange = hasPermission(repo.permission, MIN_PERMISSION_TO_ENABLE) && repo.installationStatus === "ACTIVE";
+  const canStart = repo.enabled && canChange;
   const snapshot = repo.latestSnapshot;
 
   return (
     <>
-      <p className="small">
-        <Link href="/repositories">← Repositories</Link>
-      </p>
-      <div className="heading-row">
-        <h1>{repo.fullName}</h1>
-        <span className="toggle">
-          <RepositoryToggle
-            repository={repo}
-            canChange={hasPermission(repo.permission, MIN_PERMISSION_TO_ENABLE) && repo.installationStatus === "ACTIVE"}
-            reason={`Requires ${MIN_PERMISSION_TO_ENABLE.toLowerCase()} access and an active installation`}
-          />
-          {canStart && (
-            <Link className="button" href={`/tasks/new?repositoryId=${repo.id}`}>
-              New task
-            </Link>
-          )}
-        </span>
-      </div>
-      <p className="muted">
+      <PageHeader
+        title={repo.fullName}
+        back={{ href: "/repositories", label: "Repositories" }}
+        extra={
+          <>
+            <RepositoryToggle repository={repo} canChange={canChange} reason={`Requires ${MIN_PERMISSION_TO_ENABLE.toLowerCase()} access and an active installation`} />
+            {canStart && (
+              <ButtonLink type="primary" href={`/tasks/new?repositoryId=${repo.id}`}>
+                New task
+              </ButtonLink>
+            )}
+          </>
+        }
+      >
         <a href={`https://github.com/${repo.fullName}`} target="_blank" rel="noreferrer">
           View on GitHub
         </a>{" "}
         · default branch <code>{repo.defaultBranch}</code> · your access: {repo.permission.toLowerCase()}
         {repo.isPrivate && " · private"}
-      </p>
-      {repo.installationStatus !== "ACTIVE" && <p className="notice bad">The GitHub App installation is {repo.installationStatus.toLowerCase()}.</p>}
+      </PageHeader>
+      {repo.installationStatus !== "ACTIVE" && <Alert type="error" showIcon title={`The GitHub App installation is ${repo.installationStatus.toLowerCase()}.`} />}
 
-      <div className="stats">
-        <Link className="stat" href={`/tasks?repositoryId=${repo.id}&group=review`}>
-          <strong>{repo.taskCounts.review}</strong>
-          <span>waiting for review</span>
-        </Link>
-        <Link className="stat" href={`/tasks?repositoryId=${repo.id}&group=active`}>
-          <strong>{repo.taskCounts.active}</strong>
-          <span>in progress</span>
-        </Link>
-        <Link className="stat" href={`/tasks?repositoryId=${repo.id}&group=done`}>
-          <strong>{repo.taskCounts.done}</strong>
-          <span>PRs opened</span>
-        </Link>
-        <Link className="stat" href={`/tasks?repositoryId=${repo.id}&group=failed`}>
-          <strong>{repo.taskCounts.failed}</strong>
-          <span>failed</span>
-        </Link>
-        <Link className="stat" href={`/tasks/new?repositoryId=${repo.id}`}>
-          <strong>{repo.openIssues}</strong>
-          <span>open issues</span>
-        </Link>
-      </div>
+      <StatGrid>
+        <StatCard href={`/tasks?repositoryId=${repo.id}&group=review`} value={repo.taskCounts.review} label="waiting for review" />
+        <StatCard href={`/tasks?repositoryId=${repo.id}&group=active`} value={repo.taskCounts.active} label="in progress" />
+        <StatCard href={`/tasks?repositoryId=${repo.id}&group=done`} value={repo.taskCounts.done} label="PRs opened" />
+        <StatCard href={`/tasks?repositoryId=${repo.id}&group=failed`} value={repo.taskCounts.failed} label="failed" />
+        <StatCard href={`/tasks/new?repositoryId=${repo.id}`} value={repo.openIssues} label="open issues" />
+      </StatGrid>
 
-      <div className="grid-2">
-        <section className="card">
-          <h2>Index</h2>
+      <div className="grid grid-cols-1 gap-x-6 md:grid-cols-2">
+        <Section title="Index">
           {snapshot ? (
-            <dl className="facts">
-              <dt>Commit</dt>
-              <dd>
-                <code>{shortSha(snapshot.commitSha)}</code> <span className="muted">indexed {relativeTime(snapshot.indexedAt)}</span>
-              </dd>
-              <dt>Language</dt>
-              <dd>{snapshot.primaryLanguage ?? "unknown"}</dd>
-              <dt>Package manager</dt>
-              <dd>{snapshot.packageManager ?? "none detected"}</dd>
-              <dt>Tests</dt>
-              <dd>{snapshot.testFrameworks.join(", ") || "none detected"}</dd>
-              <dt>Files</dt>
-              <dd>{snapshot.indexedFiles.toLocaleString()} indexed</dd>
-            </dl>
+            <Descriptions
+              column={1}
+              size="small"
+              items={[
+                {
+                  key: "commit",
+                  label: "Commit",
+                  children: (
+                    <span>
+                      <code>{shortSha(snapshot.commitSha)}</code> <span className="text-muted">indexed {relativeTime(snapshot.indexedAt)}</span>
+                    </span>
+                  ),
+                },
+                { key: "language", label: "Language", children: snapshot.primaryLanguage ?? "unknown" },
+                { key: "package-manager", label: "Package manager", children: snapshot.packageManager ?? "none detected" },
+                { key: "tests", label: "Tests", children: snapshot.testFrameworks.join(", ") || "none detected" },
+                { key: "files", label: "Files", children: `${snapshot.indexedFiles.toLocaleString()} indexed` },
+              ]}
+            />
           ) : (
-            <p className="muted small">Not indexed yet. The first task analyzes the head of the default branch.</p>
+            <p className="m-0 text-sm text-muted">Not indexed yet. The first task analyzes the head of the default branch.</p>
           )}
-        </section>
-        <section className="card">
-          <h2>Checks</h2>
-          {repo.checksConfigured ? (
-            <p className="small">
-              <span className="ok">Configured.</span> Patches are verified in the sandbox before review.
-            </p>
-          ) : (
-            <p className="small">
-              <span className="bad">Not configured.</span> Tasks stop at checks until a maintainer sets them up.
-            </p>
-          )}
-          <p className="small">
+        </Section>
+        <Section title="Checks">
+          <p className="mt-0 text-sm">
+            {repo.checksConfigured ? (
+              <>
+                <Tag color="success">Configured</Tag> Patches are verified in the sandbox before review.
+              </>
+            ) : (
+              <>
+                <Tag color="error">Not configured</Tag> Tasks stop at checks until a maintainer sets them up.
+              </>
+            )}
+          </p>
+          <p className="mb-0 text-sm">
             <Link href={`/repositories/${repo.id}/checks`}>{repo.checksConfigured ? "View checks →" : "Set up checks →"}</Link>
           </p>
-        </section>
+        </Section>
       </div>
 
-      <section className="card">
-        <div className="heading-row">
-          <h2>Recent tasks</h2>
-          <Link className="small" href={`/tasks?repositoryId=${repo.id}`}>
+      <Section
+        title="Recent tasks"
+        extra={
+          <Link className="text-sm" href={`/tasks?repositoryId=${repo.id}`}>
             All tasks for this repository →
           </Link>
-        </div>
+        }
+      >
         <TaskTable tasks={repo.recentTasks} showRepository={false} empty="No tasks on this repository yet." />
-      </section>
+      </Section>
     </>
   );
 }

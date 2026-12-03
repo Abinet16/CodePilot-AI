@@ -77,7 +77,8 @@ export function buildPlanningPrompt(input: PlanningPromptInput): string {
       : "No code snippets matched the task. Plan only if the task is still clear; otherwise decline.",
   );
   if (analysis.relatedTests.length > 0) {
-    sections.push(`Existing test files next to the code above:\n${analysis.relatedTests.map((t) => `- ${t}`).join("\n")}`);
+    // Paths are repository text too: git allows any byte but NUL and "/" in a name, newlines included.
+    sections.push(`Existing test files next to the code above:\n${untrusted(nonce, "related-test-paths", analysis.relatedTests.map((t) => `- ${t}`).join("\n"))}`);
   }
 
   if (revision) {

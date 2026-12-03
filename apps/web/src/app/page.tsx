@@ -1,5 +1,11 @@
 import type { DashboardResponse, HealthResponse } from "@codepilot/contracts";
+import Alert from "antd/es/alert";
+import Badge from "antd/es/badge";
 import Link from "next/link";
+import { ButtonLink } from "@/components/button-link";
+import { PageHeader } from "@/components/page-header";
+import { Section } from "@/components/section";
+import { StatCard, StatGrid } from "@/components/stat-card";
 import { apiGet } from "@/lib/api";
 import { formatTokens, formatUsd } from "@/lib/format";
 import { TaskTable } from "./tasks/task-table";
@@ -17,59 +23,49 @@ function Dashboard({ data }: { data: DashboardResponse }) {
   const openPrs = pullRequests.DRAFT + pullRequests.OPEN;
   return (
     <>
-      <div className="heading-row">
-        <h1>Dashboard</h1>
-        <Link className="button" href="/tasks/new">
-          New task
-        </Link>
-      </div>
-      <p className="muted">Everything the agent is doing on repositories you can access, and what is waiting on you.</p>
+      <PageHeader
+        title="Dashboard"
+        extra={
+          <ButtonLink type="primary" href="/tasks/new">
+            New task
+          </ButtonLink>
+        }
+      >
+        Everything the agent is doing on repositories you can access, and what is waiting on you.
+      </PageHeader>
 
-      <div className="stats">
-        <Link className="stat" href="/tasks?group=review">
-          <strong>{counts.review}</strong>
-          <span>waiting for review</span>
-        </Link>
-        <Link className="stat" href="/tasks?group=active">
-          <strong>{counts.active}</strong>
-          <span>in progress</span>
-        </Link>
-        <Link className="stat" href="/tasks?group=done">
-          <strong>{counts.done}</strong>
-          <span>PRs opened · {openPrs} open, {pullRequests.MERGED} merged</span>
-        </Link>
-        <Link className="stat" href="/tasks?group=failed">
-          <strong>{counts.failed}</strong>
-          <span>failed</span>
-        </Link>
-        <Link className="stat" href="/usage">
-          <strong>{formatUsd(usage.estimatedCostUsd)}</strong>
-          <span>
-            {formatTokens(usage.inputTokens + usage.outputTokens)} tokens in {usage.days} days
-          </span>
-        </Link>
-      </div>
+      <StatGrid>
+        <StatCard href="/tasks?group=review" value={counts.review} label="waiting for review" />
+        <StatCard href="/tasks?group=active" value={counts.active} label="in progress" />
+        <StatCard href="/tasks?group=done" value={counts.done} label={`PRs opened · ${openPrs} open, ${pullRequests.MERGED} merged`} />
+        <StatCard href="/tasks?group=failed" value={counts.failed} label="failed" />
+        <StatCard
+          href="/usage"
+          value={formatUsd(usage.estimatedCostUsd)}
+          label={`${formatTokens(usage.inputTokens + usage.outputTokens)} tokens in ${usage.days} days`}
+        />
+      </StatGrid>
 
-      <section className="card">
-        <h2>Waiting for you</h2>
-        <p className="muted small">Plans to approve and verified patches to review, oldest first.</p>
+      <Section title="Waiting for you">
+        <p className="mt-0 mb-3 text-sm text-muted">Plans to approve and verified patches to review, oldest first.</p>
         <TaskTable tasks={data.needsReview} empty="Nothing is waiting for review." />
-      </section>
+      </Section>
 
-      <section className="card">
-        <div className="heading-row">
-          <h2>Recent tasks</h2>
-          <Link className="small" href="/tasks">
+      <Section
+        title="Recent tasks"
+        extra={
+          <Link className="text-sm" href="/tasks">
             All tasks →
           </Link>
-        </div>
+        }
+      >
         <TaskTable
           tasks={data.recent}
           empty={repositories.enabled === 0 ? "No tasks yet. Enable a repository to start one." : "No tasks yet. Start one from an issue or a description."}
         />
-      </section>
+      </Section>
 
-      <p className="muted small">
+      <p className="mt-6 text-sm text-muted">
         {repositories.enabled} of {repositories.visible} repositories enabled · <Link href="/repositories">Manage repositories</Link>
       </p>
     </>
@@ -80,30 +76,26 @@ async function Landing({ loginDenied }: { loginDenied: boolean }) {
   const health = await apiGet<HealthResponse>("/health");
   return (
     <>
-      <h1>CodePilot AI</h1>
-      <p className="muted">
+      <PageHeader title="CodePilot AI">
         Issue → plan → patch → verified checks → draft pull request, with a human approving every step that matters.
-      </p>
-      {loginDenied && <p className="notice">GitHub sign-in was cancelled.</p>}
-      <p>
-        <a className="button" href="/api/auth/github/login">
-          Sign in with GitHub
-        </a>
-      </p>
-      <section className="card">
-        <h2>System status</h2>
+      </PageHeader>
+      {loginDenied && <Alert className="mb-4" type="warning" showIcon title="GitHub sign-in was cancelled." />}
+      <ButtonLink type="primary" size="large" href="/api/auth/github/login" external>
+        Sign in with GitHub
+      </ButtonLink>
+      <Section title="System status">
         {health.ok ? (
-          <ul>
+          <ul className="m-0 grid list-none gap-1 p-0">
             {Object.entries(health.data.checks).map(([name, state]) => (
               <li key={name}>
-                {name}: <strong className={state === "ok" ? "ok" : "bad"}>{state}</strong>
+                <Badge status={state === "ok" ? "success" : "error"} text={`${name}: ${state}`} />
               </li>
             ))}
           </ul>
         ) : (
-          <p className="bad">API unreachable</p>
+          <Alert type="error" showIcon title="API unreachable" />
         )}
-      </section>
+      </Section>
     </>
   );
 }
