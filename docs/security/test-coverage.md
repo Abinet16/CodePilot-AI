@@ -2,7 +2,7 @@
 
 Traceability from every row of the [threat model](threat-model.md) to the automated tests that back it, or to the reason it is accepted. Rows are in threat-model order. A test is cited as `file › test name`.
 
-**Status:** ✅ covered by tests that predate week 9 · 🆕 newly covered or strengthened in week 9 · 🔍 checked by hand during the deployment verification, no automated test · ⚠️ accepted risk (reason given)
+**Status:** ✅ covered by tests that predate week 9 · 🆕 newly covered or strengthened in week 9 (for #68 and #69: added with the rate limiting and error envelope work) · 🔍 checked by hand during the deployment verification, no automated test · ⚠️ accepted risk (reason given)
 
 **Paths:** `core/` = `packages/agent-core/src/`, `contracts/` = `packages/contracts/src/`, `github/` = `packages/github/src/`, `obs/` = `packages/observability/src/`, `sandbox/` = `services/sandbox-runner/`, `api/` = `apps/api/`, `worker/` = `apps/worker/`, `web/` = `apps/web/src/`. Files under `test/` are integration suites (`pnpm test:integration`); the rest are unit tests (`pnpm test`).
 
@@ -10,9 +10,9 @@ Traceability from every row of the [threat model](threat-model.md) to the automa
 
 | | Rows |
 | --- | --- |
-| Threat-model rows | 67 (60 before week 9, plus 3 new rows and 4 deployment rows) |
-| Covered by tests | 61 (#35 only in part) |
-| of which newly covered or strengthened in week 9 | 27 |
+| Threat-model rows | 69 (60 before week 9, plus 3 new rows, 4 deployment rows, and 2 API hardening rows) |
+| Covered by tests | 63 (#35 only in part) |
+| of which newly covered or strengthened in week 9, or added since | 29 |
 | Covered by tests that already existed | 34 |
 | Checked by hand in the deployment verification, no automated test | 2 (#64, #65) |
 | Accepted risk (no automated test possible or meaningful) | 5 (#35 in part, #50, #63, #66, #67) |
@@ -89,6 +89,8 @@ Traceability from every row of the [threat model](threat-model.md) to the automa
 | 65 | Production database or Redis reachable from the network (deployment row) | 🔍 No automated test. Checked during the deployment verification: `docker port` was empty for Postgres and Redis; Redis requires a password | 🔍 |
 | 66 | The worker container's Docker socket is root-equivalent on the host (deployment row) | ⚠️ Accepted, as #63; mitigations in `docs/deployment.md` | ⚠️ |
 | 67 | Database and Redis passwords visible to other processes on the host (deployment row) | ⚠️ Accepted: host-local exposure only; `deploy/.env` is mode 600 | ⚠️ |
+| 68 | API abuse: sign-in brute force, task or review spam, request floods (API hardening row) | `api/test/rate-limit.int-spec.ts › limits sign-in per IP: 429 with Retry-After and the error envelope once the limit is spent`, `› counts signed-in users separately…`, `› keys a forged session cookie by IP…`, `› applies the stricter task-creation limit before the default one`, `› never limits health checks`, `› lets a normal webhook burst from one IP through…`, `› ignores X-Forwarded-For, so a client cannot pick a new IP to escape its limit`, `› fails open: requests are allowed rather than refused`; `api/src/rate-limit/redis-throttler.storage.spec.ts` (all); `api/src/rate-limit/rate-limit.guard.spec.ts` (all); `api/src/config.spec.ts › refuses TRUST_PROXY=true…`; `api/test/authorization-matrix.int-spec.ts` (all pass with the limiter active) | 🆕 |
+| 69 | Error responses leak internals (API hardening row) | `api/src/common/api-error.filter.spec.ts › turns anything else into a generic 500, logging the full error but never sending it`, `› maps an unhandled Prisma P2025 to 404 and P2002 to 409 without leaking the query`, `› maps database connection failures to 503 and logs them`, and the rest of the file; `api/src/common/api-error.filter.spec.ts › replaces a JSON parse error with a fixed 400 that does not echo the body`; `api/test/error-envelope.int-spec.ts › an unexpected failure is a generic 500 that leaks nothing`, `› malformed JSON gets a fixed message that does not echo the body`, and the 400, 401, 404, and 415 envelope tests | 🆕 |
 
 ## Running the suites
 
