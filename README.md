@@ -91,6 +91,8 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 pnpm dev   # then open http://
 
 Each task shows as a `task.job` trace with a span per stage, model call (`gen_ai.generate`, with tokens), git command, and sandbox command. API requests appear as spans named after their route. See [ADR 0011](docs/decisions/0011-structured-logging-and-tracing.md).
 
+The same endpoint also turns on metrics: queue depth, stage durations by stage and outcome, task outcomes, model tokens, and sandbox command durations, labelled only with bounded names (statuses, outcomes, providers), never task or repository ids ([ADR 0020](docs/decisions/0020-worker-metrics.md)). `deploy/compose.monitoring.yml` runs an OpenTelemetry Collector and Prometheus with example alert rules next to the production stack; see [docs/deployment.md](docs/deployment.md#monitoring).
+
 ## Deployment
 
 The whole stack (PostgreSQL, Redis, migrations, API, worker, dashboard) runs from production images with one Compose command:
@@ -117,7 +119,7 @@ pnpm --filter @codepilot/web test:e2e   # builds the web app and runs Playwright
 
 The first end-to-end run needs a browser: `pnpm --filter @codepilot/web exec playwright install chromium`.
 
-CI (`.github/workflows/ci.yml`) runs all of the above, plus a schema-drift check, `pnpm audit`, and a build of the three production images (not pushed).
+CI (`.github/workflows/ci.yml`) runs all of the above, plus a schema-drift check, `pnpm audit`, a build and Trivy scan of the four images (api, worker, web, sandbox; not pushed; fails on fixable HIGH/CRITICAL vulnerabilities), a deployment smoke test of the Compose stack (`infra/ci/smoke.sh`), and checks of the monitoring configuration. See [docs/deployment.md](docs/deployment.md#ci-checks-for-the-deployment).
 
 ## Evaluation
 
