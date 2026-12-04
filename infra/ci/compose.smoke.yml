@@ -1,0 +1,33 @@
+# Overlay for the deployment smoke test (infra/ci/smoke.sh), used together with
+# deploy/compose.yml. It adds `edge`: an nginx reverse proxy in front of the web
+# container, standing in for the operator's TLS proxy, configured like a typical
+# production one (it appends the connecting address to X-Forwarded-For). The smoke test
+# uses it to check what client IP the API derives with TRUST_PROXY=1.
+# Not for production: it serves plain HTTP.
+
+services:
+  edge:
+    image: ${SMOKE_EDGE_IMAGE:-nginx:1.31.10-alpine}
+    restart: "no"
+    configs:
+      - source: edge-nginx
+        target: /etc/nginx/conf.d/default.conf
+    ports:
+      - "127.0.0.1:${SMOKE_EDGE_PORT:-8280}:8080"
+    depends_on:
+      web:
+        condition: service_healthy
+
+configs:
+  edge-nginx:
+    # $$ escapes nginx variables from Compose interpolation.
+    content: |
+      server {
+        listen 8080;
+        location / {
+          proxy_pass http://web:3000;
+          proxy_set_header Host $$host;
+          proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $$scheme;
+        }
+      }

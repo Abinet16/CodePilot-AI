@@ -17,9 +17,9 @@ jobs:
     name: Lint, typecheck, unit tests, build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -38,9 +38,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: checks
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -48,7 +48,7 @@ jobs:
       - run: pnpm -r --filter "./packages/**" run build
       - run: pnpm --filter @codepilot/web exec playwright install --with-deps chromium
       - run: pnpm --filter @codepilot/web test:e2e
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: playwright-traces
@@ -78,9 +78,9 @@ jobs:
       DATABASE_URL: postgresql://codepilot:codepilot@localhost:5432/codepilot?schema=public
       REDIS_URL: redis://localhost:6379
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -96,23 +96,122 @@ jobs:
       - run: pnpm test:integration
 
   images:
-    name: Build production images (not pushed)
+    name: Build and scan ${{ matrix.target }} image (not pushed)
     runs-on: ubuntu-latest
     needs: checks
+    permissions:
+      contents: read
+      # SARIF upload to code scanning. Read-only for pull requests from forks, which
+      # therefore skip the upload; the scan itself still gates the job.
+      security-events: write
     strategy:
       fail-fast: false
       matrix:
-        target: [api, worker, web]
+        include:
+          - target: api
+            context: .
+            file: infra/docker/Dockerfile
+          - target: worker
+            context: .
+            file: infra/docker/Dockerfile
+          - target: web
+            context: .
+            file: infra/docker/Dockerfile
+          - target: sandbox-node
+            context: services/sandbox-runner
+            file: services/sandbox-runner/Dockerfile
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build ${{ matrix.target }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: .
-          file: infra/docker/Dockerfile
-          target: ${{ matrix.target }}
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target != 'sandbox-node' && matrix.target || '' }}
           push: false
+          # Loaded into the runner's Docker so Trivy scans exactly what was built.
+          load: true
+          # Base images are pulled fresh, so the scan sees today's security updates.
+          pull: true
           tags: codepilot/${{ matrix.target }}:ci
           cache-from: type=gha,scope=${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+      - uses: ./.github/actions/setup-trivy
+      - name: Scan ${{ matrix.target }} (fails on fixable HIGH/CRITICAL not in .trivyignore.yaml)
+        run: infra/ci/scan-image.sh codepilot/${{ matrix.target }}:ci trivy-${{ matrix.target }}.sarif
+      - name: Upload scan results to code scanning
+        if: >-
+          always() && hashFiles(format('trivy-{0}.sarif', matrix.target)) != '' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          sarif_file: trivy-${{ matrix.target }}.sarif
+          category: trivy-${{ matrix.target }}
+
+  smoke:
+    name: Deployment smoke test (Compose stack, health, client IPs, metrics)
+    runs-on: ubuntu-latest
+    # After the images job, so the builds below come from its layer cache.
+    needs: images
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the api image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: infra/docker/Dockerfile
+          target: api
+          load: true
+          tags: codepilot/api:smoke
+          cache-from: type=gha,scope=api
+      - name: Build the worker image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: infra/docker/Dockerfile
+          target: worker
+          load: true
+          tags: codepilot/worker:smoke
+          cache-from: type=gha,scope=worker
+      - name: Build the web image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: infra/docker/Dockerfile
+          target: web
+          load: true
+          tags: codepilot/web:smoke
+          cache-from: type=gha,scope=web
+      # Creates deploy/.env with init-env.sh (NODE_ENV=development, no GitHub App), validates
+      # the Compose file, starts the stack plus a test reverse proxy and the monitoring
+      # overlay, and checks: every service healthy, migrate exited 0, API readiness and
+      # liveness directly and through the web container, the worker's /health, client IPs
+      # with and without TRUST_PROXY, and worker metrics in Prometheus. Prints service
+      # state and logs on failure; always tears the project down.
+      - name: Run the smoke test
+        env:
+          CODEPILOT_IMAGE_PREFIX: codepilot
+          CODEPILOT_VERSION: smoke
+          SMOKE_MONITORING: "1"
+        run: infra/ci/smoke.sh
+
+  monitoring-config:
+    name: Monitoring configuration (collector validate, promtool)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Validate the OpenTelemetry Collector configuration
+        run: >-
+          docker run --rm -v "$PWD/infra/monitoring:/cfg:ro" otel/opentelemetry-collector-contrib:0.165.0
+          validate --config /cfg/otel-collector.yaml
+      - name: Check the Prometheus configuration and alert rules
+        run: >-
+          docker run --rm --entrypoint promtool -v "$PWD/infra/monitoring:/etc/prometheus:ro" prom/prometheus:v3.16.0
+          check config /etc/prometheus/prometheus.yml
+      - name: Unit-test the alert rules
+        run: >-
+          docker run --rm --entrypoint promtool -v "$PWD/infra/monitoring:/cfg:ro" -w /cfg prom/prometheus:v3.16.0
+          test rules alerts.test.yml

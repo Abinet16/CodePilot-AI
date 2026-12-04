@@ -1,0 +1,37 @@
+name: Set up Trivy
+description: >-
+  Installs a pinned Trivy release binary after verifying its SHA-256 against the value
+  checked in here (not the checksums file published next to it), so a replaced release
+  asset fails the job instead of running. Used instead of aquasecurity/trivy-action and
+  setup-trivy, which download whatever the release currently holds.
+
+inputs:
+  version:
+    description: Trivy version, without the leading v.
+    default: "0.76.2"
+  sha256:
+    description: SHA-256 of trivy_<version>_Linux-64bit.tar.gz.
+    default: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+
+runs:
+  using: composite
+  steps:
+    - name: Download, verify, and install Trivy ${{ inputs.version }}
+      shell: bash
+      env:
+        TRIVY_VERSION: ${{ inputs.version }}
+        TRIVY_SHA256: ${{ inputs.sha256 }}
+      run: |
+        set -euo pipefail
+        if [ "$(uname -s)-$(uname -m)" != "Linux-x86_64" ]; then
+          echo "::error::this action pins the Linux-64bit build only"; exit 1
+        fi
+        dir="$RUNNER_TEMP/trivy"
+        mkdir -p "$dir"
+        archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+        curl -fsSL --retry 3 -o "$dir/$archive" \
+          "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${archive}"
+        echo "${TRIVY_SHA256}  $dir/$archive" | sha256sum --check --strict
+        tar -xzf "$dir/$archive" -C "$dir" trivy
+        echo "$dir" >> "$GITHUB_PATH"
+        "$dir/trivy" --version
