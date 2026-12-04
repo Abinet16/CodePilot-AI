@@ -12,6 +12,9 @@ process.env.LOG_LEVEL ??= "silent";
 // still runs (and must allow them) but with limits no suite reaches. The rate-limit suite sets
 // its own small limits on its own app.
 for (const name of ["DEFAULT", "AUTH", "TASK_CREATE", "TASK_ACTIONS", "WEBHOOKS"]) process.env[`RATE_LIMIT_${name}`] ??= "100000";
+// Suites share one database: a periodic issue-import sweep in one suite's app would pick up
+// repositories another suite enabled. Enabling still imports at once; the sweep suite calls sweep().
+process.env.ISSUE_SYNC_SWEEP_SECONDS ??= "0";
 
 module.exports = {
   ...require("@codepilot/config/jest.preset.js"),

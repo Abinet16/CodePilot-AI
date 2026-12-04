@@ -146,3 +146,65 @@ describe("GitHubAppClient pull requests", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("GitHubAppClient open issues", () => {
+  const first = "/repos/acme/app/issues?state=open&sort=updated&direction=desc&per_page=100";
+  const issue = (number: number, extra: object = {}) => ({
+    number,
+    title: `Issue ${number}`,
+    body: null,
+    state: "open",
+    updated_at: "2026-12-01T10:00:00Z",
+    ...extra,
+  });
+  const page = (items: unknown[], next?: string) =>
+    Response.json(items, { headers: next ? { link: `<https://api.github.com${next}>; rel="next"` } : {} });
+
+  it("follows pagination as the installation and skips pull requests", async () => {
+    const { fn, calls } = fakeFetch({
+      "/app/installations/7/access_tokens": tokenRoute,
+      [first]: () => page([issue(3), issue(2, { pull_request: { url: "x" } })], "/repositories/1/issues?page=2"),
+      "/repositories/1/issues?page=2": () => page([issue(1)]),
+    });
+    const listing = await new GitHubAppClient("1", pem, fn).listOpenIssues(7n, "acme", "app", 1000);
+    expect(listing).toEqual({ issues: [issue(3), issue(1)], truncated: false });
+    expect(calls.filter((c) => c.url.includes("/issues")).every((c) => c.auth === "Bearer ghs_installation")).toBe(true);
+  });
+
+  it("stops at the limit and reports the listing as truncated", async () => {
+    const { fn, calls } = fakeFetch({
+      "/app/installations/7/access_tokens": tokenRoute,
+      [first]: () => page([issue(5), issue(4), issue(3)], "/repositories/1/issues?page=2"),
+    });
+    const listing = await new GitHubAppClient("1", pem, fn).listOpenIssues(7n, "acme", "app", 2);
+    expect(listing).toEqual({ issues: [issue(5), issue(4)], truncated: true });
+    expect(calls.some((c) => c.url.includes("page=2"))).toBe(false);
+  });
+
+  it("never follows a next link off the GitHub API", async () => {
+    const { fn, calls } = fakeFetch({
+      "/app/installations/7/access_tokens": tokenRoute,
+      [first]: () => Response.json([issue(1)], { headers: { link: '<https://evil.example/steal>; rel="next"' } }),
+    });
+    await expect(new GitHubAppClient("1", pem, fn).listOpenIssues(7n, "acme", "app", 10)).resolves.toEqual({ issues: [issue(1)], truncated: false });
+    expect(calls.some((c) => c.url.includes("evil"))).toBe(false);
+  });
+
+  it("surfaces rate limits with the time to wait", async () => {
+    const { fn } = fakeFetch({
+      "/app/installations/7/access_tokens": tokenRoute,
+      [first]: () => new Response("{}", { status: 403, headers: { "retry-after": "120" } }),
+    });
+    const err = (await new GitHubAppClient("1", pem, fn).listOpenIssues(7n, "acme", "app", 10).catch((e: unknown) => e)) as GitHubApiError;
+    expect(err).toBeInstanceOf(GitHubApiError);
+    expect(err.retryAfterSeconds).toBe(120);
+  });
+
+  it("refuses invalid coordinates and limits before calling GitHub", async () => {
+    const { fn, calls } = fakeFetch({});
+    const client = new GitHubAppClient("1", pem, fn);
+    await expect(client.listOpenIssues(7n, "acme", "../x", 10)).rejects.toThrow(/Invalid repository/);
+    await expect(client.listOpenIssues(7n, "acme", "app", 0)).rejects.toThrow(/Invalid issue limit/);
+    expect(calls).toHaveLength(0);
+  });
+});

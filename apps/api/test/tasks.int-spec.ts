@@ -99,7 +99,7 @@ describe("tasks API (PostgreSQL)", () => {
 
     alice = await login("t-alice");
     bob = await login("t-bob");
-    const repos = (await alice.get("/api/repositories").expect(200)).body as RepositorySummary[];
+    const repos = (await alice.get("/api/repositories").expect(200)).body.items as RepositorySummary[];
     shared = repos.find((r) => r.name === `t-shared-${base}`)!;
     aliceOnly = repos.find((r) => r.name === `t-private-${base}`)!;
   });
@@ -165,7 +165,7 @@ describe("tasks API (PostgreSQL)", () => {
     await alice.post("/api/tasks").send({ repositoryId: shared.id, issueId: closed.id }).expect(409);
     await alice.post("/api/tasks").send({ repositoryId: shared.id, issueId: elsewhere.id }).expect(404);
 
-    const issues = (await bob.get(`/api/repositories/${shared.id}/issues`).expect(200)).body as IssueSummary[];
+    const issues = (await bob.get(`/api/repositories/${shared.id}/issues`).expect(200)).body.items as IssueSummary[];
     expect(issues.map((i) => i.number)).toEqual([41]);
     await bob.get(`/api/repositories/${aliceOnly.id}/issues`).expect(404);
   });

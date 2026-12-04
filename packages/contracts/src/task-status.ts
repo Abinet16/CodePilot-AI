@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 /**
  * Agent task lifecycle. Every transition is persisted, so the allowed edges
  * here are the single source of truth for both the API and the worker.
@@ -18,6 +20,8 @@ export const TaskStatus = {
 } as const;
 
 export type TaskStatus = (typeof TaskStatus)[keyof typeof TaskStatus];
+
+export const TaskStatusSchema = z.enum(TaskStatus);
 
 export const TERMINAL_STATUSES: ReadonlySet<TaskStatus> = new Set([
   TaskStatus.PR_OPENED,

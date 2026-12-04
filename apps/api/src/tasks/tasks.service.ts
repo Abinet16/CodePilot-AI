@@ -224,7 +224,7 @@ export class TasksService {
         },
       });
       await tx.taskEvent.create({ data: { taskId: created.id, eventType: "task_created", toStatus: TaskStatus.QUEUED, payload: {} } });
-      await this.audit.record({ userId, taskId: created.id, action: "task.created", metadata: { repositoryId: request.repositoryId } }, tx);
+      await this.audit.record({ userId, taskId: created.id, repositoryId: request.repositoryId, action: "task.created", metadata: { repositoryId: request.repositoryId } }, tx);
       return created;
     });
 
@@ -259,6 +259,16 @@ export class TasksService {
     });
   }
 
+  /** Every model call of a visible task, oldest attempt first. */
+  async listRuns(userId: string, taskId: string): Promise<AgentRunSummary[]> {
+    const task = await this.prisma.agentTask.findFirst({
+      where: { id: taskId, ...visibleTasks(userId) },
+      select: { runs: { orderBy: { attemptNumber: "asc" } } },
+    });
+    if (!task) throw new NotFoundException("Task not found");
+    return task.runs.map(toRunSummary);
+  }
+
   /** One patch version with its diff, under the same visibility rule as the task. */
   async getPatch(userId: string, taskId: string, version: number): Promise<PatchDetail> {
     if (version < 1 || version > 2_147_483_647) throw new NotFoundException("Patch not found");
@@ -285,7 +295,7 @@ export class TasksService {
       await tx.taskEvent.create({
         data: { taskId, eventType: "status_changed", fromStatus: task.status, toStatus: TaskStatus.CANCELLED, payload: { reason: "cancelled_by_user" } },
       });
-      await this.audit.record({ userId, taskId, action: "task.cancelled", metadata: { fromStatus: task.status } }, tx);
+      await this.audit.record({ userId, taskId, repositoryId: task.repositoryId, action: "task.cancelled", metadata: { fromStatus: task.status } }, tx);
     });
 
     const [latest, latestPatch] = await Promise.all([
@@ -310,7 +320,7 @@ export class TasksService {
     await this.prisma.$transaction(async (tx) => {
       await this.claimPlan(tx, taskId, version, { status: "APPROVED", reviewedById: userId, reviewedAt: now, approvedAt: now });
       await this.resume(tx, taskId, TaskStatus.GENERATING_PATCH, { reason: "plan_approved", version });
-      await this.audit.record({ userId, taskId, action: "plan.approved", metadata: { version } }, tx);
+      await this.audit.record({ userId, taskId, repositoryId: task.repositoryId, action: "plan.approved", metadata: { version } }, tx);
     });
     await this.enqueueOrFail(taskId, `plan-v${version}-approved`, TaskStatus.GENERATING_PATCH);
     return this.get(userId, taskId);
@@ -327,7 +337,7 @@ export class TasksService {
     await this.prisma.$transaction(async (tx) => {
       await this.claimPlan(tx, taskId, version, { status: "CHANGES_REQUESTED", feedback, reviewedById: userId, reviewedAt: new Date() });
       await this.resume(tx, taskId, TaskStatus.PLANNING, { reason: "plan_changes_requested", version });
-      await this.audit.record({ userId, taskId, action: "plan.changes_requested", metadata: { version } }, tx);
+      await this.audit.record({ userId, taskId, repositoryId: task.repositoryId, action: "plan.changes_requested", metadata: { version } }, tx);
     });
     await this.enqueueOrFail(taskId, `plan-v${version}-revise`, TaskStatus.PLANNING);
     return this.get(userId, taskId);
@@ -348,7 +358,7 @@ export class TasksService {
 
     await this.prisma.$transaction(async (tx) => {
       await this.resume(tx, taskId, TaskStatus.OPENING_PR, { reason: "pull_request_requested", patchVersion }, TaskStatus.READY_FOR_REVIEW);
-      await this.audit.record({ userId, taskId, action: "pull_request.requested", metadata: { patchVersion, branch: latest.branchName } }, tx);
+      await this.audit.record({ userId, taskId, repositoryId: task.repositoryId, action: "pull_request.requested", metadata: { patchVersion, branch: latest.branchName } }, tx);
     });
     await this.enqueueOrFail(taskId, `pr-v${patchVersion}`, TaskStatus.OPENING_PR);
     return this.get(userId, taskId);

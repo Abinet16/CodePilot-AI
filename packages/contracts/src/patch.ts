@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { PlanFileChange } from "./plan";
+import { IsoDateTimeSchema } from "./pagination";
+import { PLAN_FILE_CHANGES } from "./plan";
 
 /**
  * The model's proposed change set for an approved plan. Paths and text are
@@ -51,35 +52,43 @@ export type PatchOutcome = z.infer<typeof PatchOutcomeSchema>;
 export const PATCH_STATUSES = ["PROPOSED", "VERIFIED", "REJECTED", "SUPERSEDED", "SUBMITTED"] as const;
 export type PatchStatus = (typeof PATCH_STATUSES)[number];
 
-export interface PatchFileStat {
-  path: string;
-  change: PlanFileChange;
-  additions: number;
-  deletions: number;
-}
+export const PatchStatusSchema = z.enum(PATCH_STATUSES);
 
-export interface PatchSummary {
+export const PatchFileStatSchema = z.object({
+  path: z.string(),
+  change: z.enum(PLAN_FILE_CHANGES),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+});
+
+export type PatchFileStat = z.infer<typeof PatchFileStatSchema>;
+
+export const PatchSummarySchema = z.object({
   /** Counts every patch attempt on the task; a repair writes the next version. */
-  version: number;
-  status: PatchStatus;
+  version: z.number().int().positive(),
+  status: PatchStatusSchema,
   /** The approved plan version this patch implements. */
-  planVersion: number;
-  baseSha: string;
-  commitSha: string;
-  treeSha: string;
-  branchName: string;
-  summary: string;
-  commitMessage: string;
-  model: string;
-  files: PatchFileStat[];
+  planVersion: z.number().int().positive(),
+  baseSha: z.string(),
+  commitSha: z.string(),
+  treeSha: z.string(),
+  branchName: z.string(),
+  summary: z.string(),
+  commitMessage: z.string(),
+  model: z.string(),
+  files: z.array(PatchFileStatSchema),
   /** Files in the approved plan that the patch left unchanged, so a reviewer can see what was skipped. */
-  unchangedPlanFiles: string[];
-  additions: number;
-  deletions: number;
-  createdAt: string;
-}
+  unchangedPlanFiles: z.array(z.string()),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  createdAt: IsoDateTimeSchema,
+});
 
-export interface PatchDetail extends PatchSummary {
+export type PatchSummary = z.infer<typeof PatchSummarySchema>;
+
+export const PatchDetailSchema = PatchSummarySchema.extend({
   /** Unified diff against baseSha, as stored. Render as text only. */
-  diff: string;
-}
+  diff: z.string(),
+});
+
+export type PatchDetail = z.infer<typeof PatchDetailSchema>;

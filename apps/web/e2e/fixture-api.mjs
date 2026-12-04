@@ -267,7 +267,41 @@ const repository = {
   enabled: true,
   permission: "ADMIN",
   installationStatus: "ACTIVE",
+  issueSync: { status: "SUCCEEDED", syncedAt: ago(59), importedCount: 1, error: null },
 };
+
+/** The dashboard's newest pull requests (max 5) and task events (max 15), newest first. */
+function recentPullRequests(tasks) {
+  return tasks
+    .filter((t) => t.pullRequest)
+    .slice(0, 5)
+    .map((t) => ({
+      number: t.pullRequest.number,
+      title: t.title,
+      url: t.pullRequest.url,
+      status: t.pullRequest.status,
+      repository: { id: t.repositoryId, fullName: t.repositoryFullName },
+      taskId: t.id,
+      updatedAt: t.pullRequest.createdAt,
+    }));
+}
+
+function recentActivity(tasks) {
+  return tasks
+    .flatMap((t) =>
+      t.events.map((e) => ({
+        id: `${t.id}-${e.id}`,
+        eventType: e.eventType,
+        fromStatus: e.fromStatus,
+        toStatus: e.toStatus,
+        task: { id: t.id, title: t.title },
+        repository: { id: t.repositoryId, fullName: t.repositoryFullName },
+        createdAt: e.createdAt,
+      })),
+    )
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 15);
+}
 
 function usage(days) {
   const daily = Array.from({ length: days }, (_, i) => {
@@ -304,6 +338,8 @@ function route(method, path, query, body) {
         needsReview: tasks.filter((t) => groupOf(t.status) === "review").reverse().map(listItem),
         recent: tasks.slice(0, 10).map(listItem),
         pullRequests: { DRAFT: 1, OPEN: 0, CLOSED: 0, MERGED: 0 },
+        recentPullRequests: recentPullRequests(tasks),
+        recentActivity: recentActivity(tasks),
         repositories: { visible: 1, enabled: 1 },
         usage: { days: 30, inputTokens: 45_000, outputTokens: 3_000, estimatedCostUsd: 0 },
       },
@@ -344,7 +380,8 @@ function route(method, path, query, body) {
       return [409, { message: "Conflict" }];
     }
   }
-  if (method === "GET" && path === "/api/repositories") return [200, [repository]];
+  // Lists are cursor-paginated pages; the fixture has one repository and one open issue, so one page each.
+  if (method === "GET" && path === "/api/repositories") return [200, { items: [repository], nextCursor: null }];
   if (method === "GET" && path === `/api/repositories/${REPO_ID}`) {
     const mine = tasks.filter((t) => t.repositoryId === REPO_ID);
     return [
@@ -360,7 +397,7 @@ function route(method, path, query, body) {
     ];
   }
   if (method === "GET" && path === `/api/repositories/${REPO_ID}/issues`) {
-    return [200, [{ id: "issue-7", number: 7, title: "totalPages is off by one", state: "OPEN", url: `https://github.com/${REPO}/issues/7` }]];
+    return [200, { items: [{ id: "issue-7", number: 7, title: "totalPages is off by one", state: "OPEN", updatedAt: ago(70) }], nextCursor: null }];
   }
   if (method === "POST" && path === "/api/tasks") {
     state.posts.push({ path, body });

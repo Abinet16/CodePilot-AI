@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, ParseIntPipe, ParseUUIDPipe, Post, Query, UseGuards } from "@nestjs/common";
 import {
+  AgentRunSummary,
   ApprovePlanRequest,
   ApprovePlanRequestSchema,
   CreateTaskRequest,
@@ -38,6 +39,11 @@ export class TasksController {
   @Get(":id")
   get(@CurrentUser() user: AuthUser, @Param("id", new ParseUUIDPipe()) id: string): Promise<TaskDetail> {
     return this.tasks.get(user.id, id);
+  }
+
+  @Get(":id/runs")
+  runs(@CurrentUser() user: AuthUser, @Param("id", new ParseUUIDPipe()) id: string): Promise<AgentRunSummary[]> {
+    return this.tasks.listRuns(user.id, id);
   }
 
   @Get(":id/patches/:version")

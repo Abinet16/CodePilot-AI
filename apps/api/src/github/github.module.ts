@@ -3,6 +3,7 @@ import { API_CONFIG, ApiConfig, githubSettings } from "../config";
 import { GITHUB_API, GitHubHttpClient, UnconfiguredGitHubApi } from "./github.client";
 import { GithubController } from "./github.controller";
 import { InstallationSyncService } from "./installation-sync.service";
+import { IssueSyncService } from "./issue-sync.service";
 import { WebhookService } from "./webhook.service";
 import { WebhooksController } from "./webhooks.controller";
 
@@ -18,8 +19,9 @@ import { WebhooksController } from "./webhooks.controller";
       },
     },
     InstallationSyncService,
+    IssueSyncService,
     WebhookService,
   ],
-  exports: [GITHUB_API, InstallationSyncService],
+  exports: [GITHUB_API, InstallationSyncService, IssueSyncService],
 })
 export class GithubModule {}

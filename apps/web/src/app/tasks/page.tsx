@@ -1,4 +1,4 @@
-import type { RepositorySummary, TaskPage, TaskStatusGroup } from "@codepilot/contracts";
+import type { RepositoryPage, TaskPage, TaskStatusGroup } from "@codepilot/contracts";
 import { TASK_STATUS_GROUP_NAMES } from "@codepilot/contracts";
 import Alert from "antd/es/alert";
 import type { Metadata } from "next";
@@ -33,14 +33,14 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
   const search = await searchParams;
   const group = TASK_STATUS_GROUP_NAMES.includes(search.group as TaskStatusGroup) ? (search.group as TaskStatusGroup) : undefined;
   const repositoryId = search.repositoryId && /^[0-9a-f-]{36}$/.test(search.repositoryId) ? search.repositoryId : undefined;
-  const cursor = search.cursor && /^[A-Za-z0-9_-]{1,200}$/.test(search.cursor) ? search.cursor : undefined;
+  const cursor = search.cursor && /^[A-Za-z0-9_-]{1,512}$/.test(search.cursor) ? search.cursor : undefined;
 
   const query = new URLSearchParams({ limit: "25" });
   if (group) query.set("group", group);
   if (repositoryId) query.set("repositoryId", repositoryId);
   if (cursor) query.set("cursor", cursor);
 
-  const [tasks, repos] = await Promise.all([apiGet<TaskPage>(`/tasks?${query}`), apiGet<RepositorySummary[]>("/repositories")]);
+  const [tasks, repos] = await Promise.all([apiGet<TaskPage>(`/tasks?${query}`), apiGet<RepositoryPage>("/repositories?limit=100")]);
   if (!tasks.ok && tasks.status === 401) redirect("/api/auth/github/login?returnTo=/tasks");
 
   const tabs = [
@@ -61,8 +61,8 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
         Tasks on repositories you can access, newest first.
       </PageHeader>
 
-      {repos.ok && repos.data.length > 1 && (
-        <RepositoryFilter options={repos.data.map((r) => ({ value: r.id, label: r.fullName }))} value={repositoryId ?? ""} group={group} />
+      {repos.ok && repos.data.items.length > 1 && (
+        <RepositoryFilter options={repos.data.items.map((r) => ({ value: r.id, label: r.fullName }))} value={repositoryId ?? ""} group={group} />
       )}
 
       <RouteTabs id="task-status" label="Filter by status" tabs={tabs} activeKey={group ?? "all"}>

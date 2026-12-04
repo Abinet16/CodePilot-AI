@@ -79,6 +79,28 @@ enum IdempotencyState {
   COMPLETED
 }
 
+/// State of importing a repository's open issues from GitHub. Mirrors ISSUE_SYNC_STATUSES in @codepilot/contracts.
+enum IssueSyncStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+/// The kind of GitHub account an installation belongs to.
+enum GithubAccountType {
+  USER
+  ORGANIZATION
+  ENTERPRISE
+}
+
+/// Dashboard colour scheme. SYSTEM follows the browser.
+enum Theme {
+  SYSTEM
+  LIGHT
+  DARK
+}
+
 /// The user's own permission on a repository, as reported by GitHub.
 enum RepositoryPermission {
   READ
@@ -105,6 +127,7 @@ model User {
   usageRecords     UsageRecord[]
   reviewedPlans    ImplementationPlan[]
   checkSettings    RepositorySettings[]
+  settings         UserSettings?
 
   @@map("users")
 }
@@ -130,6 +153,8 @@ model GithubInstallation {
   id             String             @id @default(uuid()) @db.Uuid
   installationId BigInt             @unique @map("installation_id")
   accountLogin   String             @map("account_login")
+  /// Null for rows written before the type was recorded; filled at the next sync or webhook.
+  accountType    GithubAccountType? @map("account_type")
   status         InstallationStatus @default(ACTIVE)
   createdAt      DateTime           @default(now()) @map("created_at")
   updatedAt      DateTime           @default(now()) @updatedAt @map("updated_at")
@@ -153,6 +178,22 @@ model Repository {
   removedAt      DateTime? @map("removed_at")
   createdAt      DateTime  @default(now()) @map("created_at")
 
+  /// Import of open issues from GitHub, run in the background when the repository is enabled.
+  /// Null until first enabled. The row is the job: it is claimed with compare-and-set and retried.
+  issuesSyncStatus    IssueSyncStatus? @map("issues_sync_status")
+  /// When the last successful import finished.
+  issuesSyncedAt      DateTime?        @map("issues_synced_at")
+  /// When the current or last run was claimed; a RUNNING claim older than the lease is retried.
+  issuesSyncStartedAt DateTime?        @map("issues_sync_started_at")
+  /// Failed runs since the last success; bounded automatic retries.
+  issuesSyncAttempts  Int              @default(0) @map("issues_sync_attempts")
+  /// Earliest time a FAILED import is retried automatically.
+  issuesSyncRetryAt   DateTime?        @map("issues_sync_retry_at")
+  /// Why the last run failed. Never a response body or credential.
+  issuesSyncError     String?          @map("issues_sync_error")
+  /// Open issues imported by the last successful run.
+  issuesSyncImported  Int?             @map("issues_sync_imported")
+
   installation GithubInstallation   @relation(fields: [installationId], references: [id], onDelete: Cascade)
   access       RepositoryAccess[]
   settings     RepositorySettings?
@@ -160,6 +201,7 @@ model Repository {
   tasks        AgentTask[]
   snapshots    RepositorySnapshot[]
   pullRequests PullRequest[]
+  auditLogs    AuditLog[]
 
   @@index([owner, name])
   @@index([installationId])
@@ -207,11 +249,14 @@ model Issue {
   body              String?
   state             IssueState @default(OPEN)
   updatedAt         DateTime   @default(now()) @updatedAt @map("updated_at")
+  /// GitHub's updated_at for the stored state. Webhooks and the backfill only overwrite older state.
+  githubUpdatedAt   DateTime?  @map("github_updated_at")
 
   repository Repository  @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
   tasks      AgentTask[]
 
   @@unique([repositoryId, githubIssueNumber])
+  @@index([repositoryId, state, updatedAt])
   @@map("issues")
 }
 
@@ -232,6 +277,9 @@ model AgentTask {
   createdAt           DateTime   @default(now()) @map("created_at")
   startedAt           DateTime?  @map("started_at")
   completedAt         DateTime?  @map("completed_at")
+  /// The task's last activity: created_at, raised to each new task_events row's created_at by a
+  /// database trigger (see migration 20261204000000). Never written by the application.
+  lastEventAt         DateTime   @default(now()) @map("last_event_at")
 
   repository   Repository           @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
   issue        Issue?               @relation(fields: [issueId], references: [id], onDelete: SetNull)
@@ -248,6 +296,8 @@ model AgentTask {
   @@unique([repositoryId, branchName])
   @@index([status])
   @@index([requestedById, createdAt])
+  @@index([repositoryId, createdAt])
+  @@index([repositoryId, lastEventAt])
   @@map("agent_tasks")
 }
 
@@ -493,6 +543,7 @@ model PullRequest {
 
   @@unique([repositoryId, githubPrNumber])
   @@index([status])
+  @@index([createdAt])
   @@map("pull_requests")
 }
 
@@ -508,23 +559,42 @@ model TaskEvent {
   task AgentTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
 
   @@index([taskId, createdAt])
+  @@index([createdAt])
   @@map("task_events")
 }
 
 model AuditLog {
-  id        String   @id @default(uuid()) @db.Uuid
-  userId    String?  @map("user_id") @db.Uuid
-  taskId    String?  @map("task_id") @db.Uuid
-  action    String
-  metadata  Json     @default("{}")
-  createdAt DateTime @default(now()) @map("created_at")
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String?  @map("user_id") @db.Uuid
+  taskId       String?  @map("task_id") @db.Uuid
+  /// The repository the entry is about, so repository admins can read it.
+  repositoryId String?  @map("repository_id") @db.Uuid
+  action       String
+  metadata     Json     @default("{}")
+  createdAt    DateTime @default(now()) @map("created_at")
 
-  user User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
-  task AgentTask? @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  user       User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  task       AgentTask?  @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  repository Repository? @relation(fields: [repositoryId], references: [id], onDelete: SetNull)
 
   @@index([userId, createdAt])
   @@index([taskId])
+  @@index([repositoryId, createdAt])
   @@map("audit_logs")
+}
+
+/// Per-user dashboard preferences, created on first save. Never holds anything that
+/// weakens a human gate: plan approval and opening a pull request always need a person.
+model UserSettings {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @map("user_id") @db.Uuid
+  theme     Theme    @default(SYSTEM)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_settings")
 }
 
 model UsageRecord {

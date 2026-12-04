@@ -1,7 +1,15 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
-import type { RepositoryChecks, RepositoryChecksResponse, RepositoryDetail } from "@codepilot/contracts";
+import type {
+  IssuePage,
+  IssueSyncState,
+  ListIssuesQuery,
+  ListRepositoriesQuery,
+  RepositoryChecks,
+  RepositoryChecksResponse,
+  RepositoryDetail,
+  RepositoryPage,
+} from "@codepilot/contracts";
 import {
-  IssueSummary,
   MIN_PERMISSION_TO_CONFIGURE_CHECKS,
   MIN_PERMISSION_TO_ENABLE,
   ProjectProfileSchema,
@@ -13,10 +21,24 @@ import { CommandPolicyError, describeCommand, suggestChecks, validateRepositoryC
 import { Prisma } from "@prisma/client";
 import type { GithubInstallation, Repository, RepositoryAccess } from "@prisma/client";
 import { AuditService } from "../audit/audit.service";
+import { decodeCursor, encodeCursor, keysetAfter } from "../common/cursor";
+import { IssueSyncService } from "../github/issue-sync.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TaskLister } from "../tasks/task-lister";
 
 type AccessRow = RepositoryAccess & { repository: Repository & { installation: GithubInstallation } };
+
+function issueSyncOf(repository: Repository): IssueSyncState {
+  return {
+    status: repository.issuesSyncStatus,
+    syncedAt: repository.issuesSyncedAt?.toISOString() ?? null,
+    importedCount: repository.issuesSyncImported,
+    error: repository.issuesSyncStatus === "FAILED" ? repository.issuesSyncError : null,
+  };
+}
+
+/** Issue list order: the column behind each sort field. */
+const ISSUE_SORT_COLUMNS = { updatedAt: "updatedAt", number: "githubIssueNumber" } as const;
 
 function toSummary({ permission, repository }: AccessRow): RepositorySummary {
   return {
@@ -29,6 +51,7 @@ function toSummary({ permission, repository }: AccessRow): RepositorySummary {
     enabled: repository.enabled,
     permission,
     installationStatus: repository.installation.status,
+    issueSync: issueSyncOf(repository),
   };
 }
 
@@ -43,15 +66,39 @@ export class RepositoriesService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly lister: TaskLister,
+    private readonly issueSync: IssueSyncService,
   ) {}
 
-  async listForUser(userId: string): Promise<RepositorySummary[]> {
+  /** Repositories the user can access, by owner then name, with the repository id as the tie-breaker. */
+  async listForUser(userId: string, query: ListRepositoriesQuery): Promise<RepositoryPage> {
+    const cursor = query.cursor ? decodeCursor(query.cursor, query.sort, query.order, ["string", "string"]) : null;
     const rows = await this.prisma.repositoryAccess.findMany({
-      where: { userId, repository: { removedAt: null } },
+      where: {
+        AND: [
+          { userId, repository: { removedAt: null } },
+          cursor
+            ? keysetAfter<Prisma.RepositoryAccessWhereInput>(
+                [
+                  { where: (f) => ({ repository: { owner: f } }), value: cursor.keys[0]! },
+                  { where: (f) => ({ repository: { name: f } }), value: cursor.keys[1]! },
+                  { where: (f) => ({ repositoryId: f }), value: cursor.id },
+                ],
+                query.order,
+              )
+            : {},
+        ],
+      },
       include: { repository: { include: { installation: true } } },
-      orderBy: [{ repository: { owner: "asc" } }, { repository: { name: "asc" } }],
+      orderBy: [{ repository: { owner: query.order } }, { repository: { name: query.order } }, { repositoryId: query.order }],
+      take: query.limit + 1,
     });
-    return rows.map(toSummary);
+    const page = rows.slice(0, query.limit);
+    const last = page[page.length - 1];
+    return {
+      items: page.map(toSummary),
+      nextCursor:
+        rows.length > query.limit && last ? encodeCursor(query.sort, query.order, [last.repository.owner, last.repository.name], last.repositoryId) : null,
+    };
   }
 
   /** One repository with what its page needs: index state, checks, issues, and task activity. */
@@ -92,18 +139,58 @@ export class RepositoriesService {
     };
   }
 
-  async listOpenIssues(userId: string, repositoryId: string): Promise<IssueSummary[]> {
+  /** Open issues of a visible repository, one page at a time, with the issue id as the tie-breaker. */
+  async listOpenIssues(userId: string, repositoryId: string, query: ListIssuesQuery): Promise<IssuePage> {
+    await this.visible(userId, repositoryId);
+    const column = ISSUE_SORT_COLUMNS[query.sort];
+    const cursor = query.cursor ? decodeCursor(query.cursor, query.sort, query.order, [query.sort === "number" ? "int" : "date"]) : null;
+    const issues = await this.prisma.issue.findMany({
+      where: {
+        AND: [
+          { repositoryId, state: "OPEN" },
+          cursor
+            ? keysetAfter<Prisma.IssueWhereInput>(
+                [
+                  { where: (f) => ({ [column]: f }), value: cursor.keys[0]! },
+                  { where: (f) => ({ id: f }), value: cursor.id },
+                ],
+                query.order,
+              )
+            : {},
+        ],
+      },
+      orderBy: [{ [column]: query.order }, { id: query.order }],
+      take: query.limit + 1,
+    });
+    const page = issues.slice(0, query.limit);
+    const last = page[page.length - 1];
+    return {
+      items: page.map((i) => ({ id: i.id, number: i.githubIssueNumber, title: i.title, state: i.state, updatedAt: i.updatedAt.toISOString() })),
+      nextCursor: issues.length > query.limit && last ? encodeCursor(query.sort, query.order, [last[column]], last.id) : null,
+    };
+  }
+
+  /**
+   * Re-imports the repository's open issues from GitHub in the background
+   * (the same import that runs when it is enabled). WRITE or higher, like
+   * enabling; returns at once with the import PENDING or already RUNNING.
+   */
+  async requestIssueSync(userId: string, repositoryId: string): Promise<RepositorySummary> {
     const access = await this.prisma.repositoryAccess.findUnique({
       where: { userId_repositoryId: { userId, repositoryId } },
-      include: { repository: true },
+      include: { repository: { include: { installation: true } } },
     });
     if (!access || access.repository.removedAt) throw new NotFoundException("Repository not found");
-    const issues = await this.prisma.issue.findMany({
-      where: { repositoryId, state: "OPEN" },
-      orderBy: { updatedAt: "desc" },
-      take: 100,
-    });
-    return issues.map((i) => ({ id: i.id, number: i.githubIssueNumber, title: i.title, state: i.state, updatedAt: i.updatedAt.toISOString() }));
+    if (!hasPermission(access.permission, MIN_PERMISSION_TO_ENABLE)) {
+      throw new ForbiddenException(`Requires ${MIN_PERMISSION_TO_ENABLE} permission on GitHub`);
+    }
+    if (!access.repository.enabled) throw new ConflictException("The agent is not enabled for this repository");
+    if (access.repository.installation.status !== "ACTIVE") {
+      throw new ConflictException("The GitHub App installation for this repository is not active");
+    }
+    await this.audit.record({ userId, repositoryId, action: "repository.issues_sync_requested", metadata: { repositoryId } });
+    await this.issueSync.request(repositoryId);
+    return this.summary(userId, repositoryId);
   }
 
   /** The saved check configuration, plus a suggestion from the latest indexed commit. */
@@ -148,6 +235,7 @@ export class RepositoriesService {
       await this.audit.record(
         {
           userId,
+          repositoryId,
           action: "repository.checks_updated",
           metadata: {
             repositoryId,
@@ -179,6 +267,7 @@ export class RepositoriesService {
       await this.audit.record(
         {
           userId,
+          repositoryId,
           action: enabled ? "repository.enabled" : "repository.disabled",
           metadata: { repositoryId, fullName: `${updated.owner}/${updated.name}` },
         },
@@ -186,7 +275,18 @@ export class RepositoriesService {
       );
       return updated;
     });
-    return toSummary({ ...access, repository: { ...repository, installation: access.repository.installation } });
+    if (!enabled) return toSummary({ ...access, repository: { ...repository, installation: access.repository.installation } });
+    // Import open issues without holding up the response; the summary shows the import as pending.
+    await this.issueSync.request(repositoryId);
+    return this.summary(userId, repositoryId);
+  }
+
+  private async summary(userId: string, repositoryId: string): Promise<RepositorySummary> {
+    const access = await this.prisma.repositoryAccess.findUniqueOrThrow({
+      where: { userId_repositoryId: { userId, repositoryId } },
+      include: { repository: { include: { installation: true } } },
+    });
+    return toSummary(access);
   }
 
   private async visible(userId: string, repositoryId: string) {

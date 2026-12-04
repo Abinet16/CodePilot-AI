@@ -4,6 +4,8 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { AuditService } from "../audit/audit.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { accountTypeFrom } from "./installation-sync.service";
+import { githubTimestamp, upsertIssues } from "./issue-upsert";
 
 export type WebhookOutcome = "processed" | "ignored" | "duplicate";
 
@@ -11,7 +13,7 @@ const Id = z.number().int().positive();
 
 const InstallationEvent = z.object({
   action: z.string(),
-  installation: z.object({ id: Id, account: z.object({ login: z.string() }).nullish() }),
+  installation: z.object({ id: Id, account: z.object({ login: z.string(), type: z.string().optional() }).nullish() }),
 });
 
 const InstallationRepositoriesEvent = z.object({
@@ -28,6 +30,7 @@ const IssuesEvent = z.object({
     title: z.string(),
     body: z.string().nullable(),
     state: z.enum(["open", "closed"]),
+    updated_at: z.string().optional(),
     pull_request: z.unknown().optional(),
   }),
   repository: z.object({ id: Id }),
@@ -115,6 +118,7 @@ export class WebhookService {
     const { action, installation } = parsed.data;
     const installationId = BigInt(installation.id);
     const accountLogin = installation.account?.login ?? "unknown";
+    const accountType = accountTypeFrom(installation.account?.type);
 
     const status = { created: "ACTIVE", unsuspend: "ACTIVE", suspend: "SUSPENDED", deleted: "DELETED" } as const;
     const next = status[action as keyof typeof status];
@@ -122,8 +126,8 @@ export class WebhookService {
 
     const row = await tx.githubInstallation.upsert({
       where: { installationId },
-      create: { installationId, accountLogin, status: next },
-      update: { status: next },
+      create: { installationId, accountLogin, accountType, status: next },
+      update: { status: next, ...(accountType ? { accountType } : {}) },
     });
     if (action === "deleted") {
       const repos = await tx.repository.findMany({ where: { installationId: row.id }, select: { id: true } });
@@ -179,17 +183,20 @@ export class WebhookService {
     const repo = await tx.repository.findFirst({ where: { githubRepoId: BigInt(repository.id), removedAt: null } });
     if (!repo) return "ignored";
 
-    const key = { repositoryId_githubIssueNumber: { repositoryId: repo.id, githubIssueNumber: issue.number } };
     if (action === "deleted") {
       await tx.issue.deleteMany({ where: { repositoryId: repo.id, githubIssueNumber: issue.number } });
       return "processed";
     }
-    const fields = { title: issue.title, body: issue.body, state: issue.state === "open" ? "OPEN" : "CLOSED" } as const;
-    await tx.issue.upsert({
-      where: key,
-      create: { repositoryId: repo.id, githubIssueNumber: issue.number, ...fields },
-      update: fields,
-    });
+    // Shared with the backfill: an update older than the stored state is skipped, not applied.
+    await upsertIssues(tx, repo.id, [
+      {
+        number: issue.number,
+        title: issue.title,
+        body: issue.body,
+        state: issue.state === "open" ? "OPEN" : "CLOSED",
+        githubUpdatedAt: githubTimestamp(issue.updated_at),
+      },
+    ]);
     return "processed";
   }
 

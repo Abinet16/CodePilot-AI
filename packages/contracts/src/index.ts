@@ -9,3 +9,7 @@ export * from "./queue";
 export * from "./repositories";
 export * from "./analysis";
 export * from "./errors";
+export * from "./pagination";
+export * from "./installations";
+export * from "./audit";
+export * from "./settings";

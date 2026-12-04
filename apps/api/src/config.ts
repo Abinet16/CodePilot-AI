@@ -61,6 +61,15 @@ const EnvSchema = z.object({
   RATE_LIMIT_TASK_ACTIONS: positiveInt.default(30),
   /** POST /github/webhooks, per IP. Generous: signatures, not limits, are the control there. */
   RATE_LIMIT_WEBHOOKS: positiveInt.default(600),
+
+  /** Most open issues imported from GitHub per repository when it is enabled (newest updates first). */
+  ISSUE_SYNC_MAX_ISSUES: z.preprocess((v) => (v === "" ? undefined : v), z.coerce.number().int().min(1).max(10_000).optional()).default(1000),
+  /**
+   * How often (seconds) the API looks for issue imports that are pending, due
+   * for a retry, or were interrupted. 0 turns the sweep off; imports then run
+   * only when requested.
+   */
+  ISSUE_SYNC_SWEEP_SECONDS: z.preprocess((v) => (v === "" ? undefined : v), z.coerce.number().int().min(0).max(86_400).optional()).default(60),
 });
 
 export type ApiConfig = z.infer<typeof EnvSchema>;

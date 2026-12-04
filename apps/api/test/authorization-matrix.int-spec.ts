@@ -1,7 +1,4 @@
 import type { RepositorySummary, TaskJobKey } from "@codepilot/contracts";
-import { RequestMethod } from "@nestjs/common";
-import { METHOD_METADATA, PATH_METADATA } from "@nestjs/common/constants";
-import { ModulesContainer } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Test } from "@nestjs/testing";
 import { PrismaClient } from "@prisma/client";
@@ -12,6 +9,7 @@ import { GITHUB_API } from "../src/github/github.client";
 import { configureApp } from "../src/main";
 import { TaskQueue } from "../src/tasks/task-queue";
 import { FakeGitHub, repo } from "./fake-github";
+import { discoverRoutes } from "./routes";
 
 Object.assign(process.env, {
   NODE_ENV: "test",
@@ -55,31 +53,6 @@ interface RouteCase {
   target: () => Promise<Target>;
   /** Status of a successful call by a user with enough permission. */
   ok: number;
-}
-
-/** Every route the API serves, as "METHOD /api/path" with Nest's `:param` syntax. */
-function discoverRoutes(app: NestExpressApplication): string[] {
-  const routes: string[] = [];
-  for (const module of app.get(ModulesContainer).values()) {
-    for (const wrapper of module.controllers.values()) {
-      const controller = wrapper.metatype as (new (...args: never[]) => unknown) | null;
-      if (!controller) continue;
-      const prefix = String(Reflect.getMetadata(PATH_METADATA, controller) ?? "");
-      for (const name of Object.getOwnPropertyNames(controller.prototype)) {
-        // Read descriptors, not properties: getters on the prototype would run without an instance.
-        const handler = Object.getOwnPropertyDescriptor(controller.prototype, name)?.value as unknown;
-        if (name === "constructor" || typeof handler !== "function") continue;
-        const method = Reflect.getMetadata(METHOD_METADATA, handler) as RequestMethod | undefined;
-        const routePath = Reflect.getMetadata(PATH_METADATA, handler) as string | string[] | undefined;
-        if (method === undefined || routePath === undefined) continue;
-        for (const p of Array.isArray(routePath) ? routePath : [routePath]) {
-          const full = ["api", prefix, p].map((s) => s.replace(/^\/+|\/+$/g, "")).filter(Boolean).join("/");
-          routes.push(`${RequestMethod[method]} /${full}`);
-        }
-      }
-    }
-  }
-  return routes.sort();
 }
 
 /**
@@ -173,6 +146,8 @@ describe("authorization matrix over every API route (PostgreSQL)", () => {
     "GET /api/health": { access: { kind: "public", anonymous: 200 }, target: async () => ({ path: "/api/health" }), ok: 200 },
     // Liveness for orchestrators: public, returns no data, and answers whatever the database and Redis do.
     "GET /api/health/live": { access: { kind: "public", anonymous: 200 }, target: async () => ({ path: "/api/health/live" }), ok: 200 },
+    // The API description: public, generated from code, and contains no data.
+    "GET /api/openapi.json": { access: { kind: "public", anonymous: 200 }, target: async () => ({ path: "/api/openapi.json" }), ok: 200 },
     "GET /api/auth/github/login": { access: { kind: "public", anonymous: 302 }, target: async () => ({ path: "/api/auth/github/login" }), ok: 302 },
     // Without the state cookie from /login, the callback refuses before talking to GitHub.
     "GET /api/auth/github/callback": {
@@ -191,11 +166,17 @@ describe("authorization matrix over every API route (PostgreSQL)", () => {
     "GET /api/usage": { access: { kind: "session" }, target: async () => ({ path: "/api/usage" }), ok: 200 },
     "GET /api/repositories": { access: { kind: "session" }, target: async () => ({ path: "/api/repositories" }), ok: 200 },
     "GET /api/tasks": { access: { kind: "session" }, target: async () => ({ path: "/api/tasks?limit=100" }), ok: 200 },
+    "GET /api/installations": { access: { kind: "session" }, target: async () => ({ path: "/api/installations" }), ok: 200 },
+    // Own entries plus entries about repositories the caller administers; an outsider sees none of the target's.
+    "GET /api/audit-logs": { access: { kind: "session" }, target: async () => ({ path: "/api/audit-logs?limit=100" }), ok: 200 },
+    "GET /api/me/settings": { access: { kind: "session" }, target: async () => ({ path: "/api/me/settings" }), ok: 200 },
+    "PATCH /api/me/settings": { access: { kind: "session" }, target: async () => ({ path: "/api/me/settings", body: { theme: "DARK" } }), ok: 200 },
 
     "GET /api/repositories/:id": { access: { kind: "read" }, target: async () => ({ path: `/api/repositories/${target.id}` }), ok: 200 },
     "GET /api/repositories/:id/issues": { access: { kind: "read" }, target: async () => ({ path: `/api/repositories/${target.id}/issues` }), ok: 200 },
     "GET /api/repositories/:id/checks": { access: { kind: "read" }, target: async () => ({ path: `/api/repositories/${target.id}/checks` }), ok: 200 },
     "GET /api/tasks/:id": { access: { kind: "read" }, target: async () => ({ path: `/api/tasks/${await task()}` }), ok: 200 },
+    "GET /api/tasks/:id/runs": { access: { kind: "read" }, target: async () => ({ path: `/api/tasks/${await task()}/runs` }), ok: 200 },
     "GET /api/tasks/:id/patches/:version": {
       access: { kind: "read" },
       target: async () => ({ path: `/api/tasks/${await task("READY_FOR_REVIEW")}/patches/1` }),
@@ -203,6 +184,7 @@ describe("authorization matrix over every API route (PostgreSQL)", () => {
     },
 
     "PATCH /api/repositories/:id": { access: { kind: "write" }, target: async () => ({ path: `/api/repositories/${target.id}`, body: { enabled: true } }), ok: 200 },
+    "POST /api/repositories/:id/issues/sync": { access: { kind: "write" }, target: async () => ({ path: `/api/repositories/${target.id}/issues/sync` }), ok: 202 },
     "POST /api/tasks": {
       access: { kind: "write" },
       target: async () => ({ path: "/api/tasks", body: { repositoryId: target.id, description: "Fix the pagination off-by-one error" } }),
@@ -255,7 +237,7 @@ describe("authorization matrix over every API route (PostgreSQL)", () => {
     await app.init();
 
     for (const role of ["admin", "writer", "reader", "outsider"] as const) agents[role] = await login(`m-${role}`);
-    target = ((await agents.admin.get("/api/repositories").expect(200)).body as RepositorySummary[]).find((r) => r.name === `m-target-${base}`)!;
+    target = ((await agents.admin.get("/api/repositories?limit=100").expect(200)).body.items as RepositorySummary[]).find((r) => r.name === `m-target-${base}`)!;
     await agents.admin.patch(`/api/repositories/${target.id}`).send({ enabled: true }).expect(200);
     adminId = (await prisma.user.findUniqueOrThrow({ where: { githubId: BigInt(ids.admin) } })).id;
   });
