@@ -1,13 +1,14 @@
 # Development roadmap
 
 - Owner: System Architect (backlog), Orchestrator (scheduling)
-- Last updated: 2026-12-03
+- Last updated: 2026-12-04
 - Base branch for the hardening plan: `release/v1-hardening`
 
 What is built, what is planned before `v1.0.0`, who owns each item, what it depends on, and how it is accepted. Requirements are in [PRD.md](PRD.md); architecture in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 - [Completed](#completed)
 - [Planned: 6-day hardening plan](#planned-6-day-hardening-plan)
+- [Follow-ups from Day 1 and Day 2](#follow-ups-from-day-1-and-day-2)
 - [Dependency graph](#dependency-graph)
 - [Known accepted risks](#known-accepted-risks)
 
@@ -31,7 +32,9 @@ Summarised from the git history, [CHANGELOG.md](../CHANGELOG.md), and the ADRs. 
 | Task 3: agent evaluation | Ten-case benchmark through the real stages; first committed results (Ollama, qwen2.5-coder 1.5B: 4/10, 0 unsafe) | [0013](decisions/0013-agent-evaluation.md) |
 | Task 4: deployment | Production images, single-host Compose stack, migrate service, health endpoints, graceful shutdown, release workflow | [0015](decisions/0015-deployment.md) |
 | Task 5: UI migration | Ant Design 6 and Tailwind 4, shared design tokens, light and dark themes following the system preference | [0014](decisions/0014-ui-ant-design-and-tailwind.md) |
-| v1 hardening (so far) | `effect` override for GHSA-7589-6fvf-x4pw; JSON-only webhook note; deployment threats in the threat model; liveness route in the authorization matrix | [threat model](security/threat-model.md) |
+| v1 hardening (before Day 1) | `effect` override for GHSA-7589-6fvf-x4pw; JSON-only webhook note; deployment threats in the threat model; liveness route in the authorization matrix | [threat model](security/threat-model.md) |
+| Hardening Day 1 | Architecture documentation (PRD, this roadmap, module and deployment diagrams, index pages); the `ApiError` envelope on every error; Redis-backed rate limiting with `TRUST_PROXY` | [0016](decisions/0016-frontend-data-fetching.md), [0017](decisions/0017-bounded-read-only-tool-calling.md), [0018](decisions/0018-credentials-at-rest.md), [0019](decisions/0019-api-error-format-and-rate-limiting.md) |
+| Hardening Day 2 | Response contracts as Zod schemas and an OpenAPI 3.1 document; sorting and cursor pagination; issue import on enable; installations, audit-log, task-runs, and settings endpoints; dashboard PRs and activity; Trivy image scanning, deployment smoke test, sandbox image publishing, worker metrics and a monitoring overlay | [0020](decisions/0020-worker-metrics.md), [0021](decisions/0021-issue-import-and-user-settings-scope.md) |
 
 ## Planned: 6-day hardening plan
 
@@ -41,6 +44,7 @@ Each item: objective, owner agent, dependencies, acceptance criteria, tests requ
 
 #### D1-A. Architecture documentation (System Architect)
 
+- **Status:** Done (Day 1). PRD, this roadmap, module and deployment-topology diagrams, index pages, and ADRs 0016–0019 merged.
 - **Objective:** Documentation foundation for the hardening plan: PRD, this roadmap, module and deployment diagrams, index pages, ADRs 0016–0019.
 - **Dependencies:** none.
 - **Acceptance criteria:** every diagram edge and statement matches the code; every relative link resolves; ADRs follow the existing format.
@@ -48,6 +52,7 @@ Each item: objective, owner agent, dependencies, acceptance criteria, tests requ
 
 #### D1-B. Global exception filter and shared `ApiError` (Backend) · contract change
 
+- **Status:** Done (Day 1). A global filter returns the `ApiError` envelope with the request id for every non-2xx response; unexpected errors are a generic `500`.
 - **Objective:** One error envelope `{ statusCode, error, message, issues?, requestId }` for every non-2xx response ([ADR 0019](decisions/0019-api-error-format-and-rate-limiting.md)).
 - **Dependencies:** ADR 0019.
 - **Acceptance criteria:**
@@ -61,6 +66,7 @@ Each item: objective, owner agent, dependencies, acceptance criteria, tests requ
 
 #### D1-C. Redis-backed rate limiting (Backend)
 
+- **Status:** Done (Day 1). Redis-backed per-user and per-IP limits with stricter policies, `429` with `Retry-After`, fail-open, and `TRUST_PROXY` for `X-Forwarded-For`.
 - **Objective:** Limit request rates per user (signed in) or per IP, stricter on sign-in, task creation, plan review, and PR requests; generous on webhooks ([ADR 0019](decisions/0019-api-error-format-and-rate-limiting.md)).
 - **Dependencies:** D1-B (the `429` body uses the envelope).
 - **Acceptance criteria:**
@@ -74,6 +80,7 @@ Each item: objective, owner agent, dependencies, acceptance criteria, tests requ
 
 #### D2-A. OpenAPI from the Zod contracts (Backend) · contract change
 
+- **Status:** Done (Day 2), with a deviation: the document is served at `/api/openapi.json`, not `/api/docs`, and committed as `docs/api/openapi.json`; it is generated with `z.toJSONSchema` and drift-tested ([ADR 0021](decisions/0021-issue-import-and-user-settings-scope.md)).
 - **Objective:** A generated OpenAPI 3.1 document served at `/api/docs` (JSON) from the same Zod schemas the API validates with.
 - **Dependencies:** D1-B (error responses documented as `ApiError`).
 - **Acceptance criteria:** every route in the authorization matrix appears with its request and response schemas, auth requirement, and error responses; generation is deterministic and checked in CI (fails on drift).
@@ -81,6 +88,7 @@ Each item: objective, owner agent, dependencies, acceptance criteria, tests requ
 
 #### D2-B. Sorting and pagination on lists (Backend) · contract change
 
+- **Status:** Done (Day 2). Allowlisted `sort`/`order` and opaque cursors bound to the sort on `/tasks`, `/repositories`, `/repositories/:id/issues`, and `/audit-logs`; visibility applied before paging.
 - **Objective:** Consistent cursor pagination and an allowlisted `sort` parameter on `/tasks`, `/repositories`, and `/repositories/:id/issues`.
 - **Dependencies:** D2-A (documented in the OpenAPI output).
 - **Acceptance criteria:** stable ordering with a unique tie-breaker; opaque cursors bound to the sort; unknown sort fields and malformed cursors are `400`; existing default orders unchanged; visibility rules (`TaskLister`, `repository_access`) unchanged.
@@ -88,6 +96,7 @@ Each item: objective, owner agent, dependencies, acceptance criteria, tests requ
 
 #### D2-C. Issue backfill on repository enable (Backend)
 
+- **Status:** Done (Day 2), with a deviation: the import runs inside the API with the repository row as a durable job (compare-and-set claim, bounded retries, periodic sweep), not as a queued job ([ADR 0021](decisions/0021-issue-import-and-user-settings-scope.md)). Known gaps are listed under [follow-ups](#follow-ups-from-day-1-and-day-2).
 - **Objective:** When a repository is enabled, import its open issues from GitHub so tasks can start without waiting for webhooks.
 - **Dependencies:** none (uses existing installation-scoped REST and the `issues` upsert).
 - **Acceptance criteria:** backfill runs outside the request path (a queued job), is idempotent (upsert on `(repository_id, github_issue_number)`), skips pull requests, is bounded (page and count limits), and never grants access.
@@ -95,6 +104,7 @@ Each item: objective, owner agent, dependencies, acceptance criteria, tests requ
 
 #### D2-D. Read endpoints for installations, audit logs, and user settings (Backend) · contract change
 
+- **Status:** Done (Day 2). `GET /installations`, `GET /audit-logs` (own entries plus repositories the user administers), `GET`/`PATCH /me/settings` (theme only), plus `GET /tasks/:id/runs` and `POST /repositories/:id/issues/sync`; the authorization matrix covers 7 more routes.
 - **Objective:** `GET` endpoints for the user's installations, audit entries for repositories they can access, and their settings.
 - **Dependencies:** D2-B (pagination for audit logs). User settings need an Architect decision first: there is no settings table today ([PRD open question 3](PRD.md#10-open-questions)).
 - **Acceptance criteria:** every route added to the authorization matrix; audit metadata stays redacted; unknown and forbidden are `404`.
@@ -102,6 +112,7 @@ Each item: objective, owner agent, dependencies, acceptance criteria, tests requ
 
 #### D2-E. Dashboard recent PRs and activity feed (Backend) · contract change
 
+- **Status:** Done (Day 2). `DashboardResponse` gained `recentPullRequests` (5) and `recentActivity` (15) under the `/tasks` visibility rule; the e2e fixture API serves both.
 - **Objective:** Add recent pull requests and a recent-activity feed (task events) to `DashboardResponse`.
 - **Dependencies:** none.
 - **Acceptance criteria:** built from the same visibility rule as `/tasks`; bounded sizes; no extra query per item.
@@ -109,6 +120,7 @@ Each item: objective, owner agent, dependencies, acceptance criteria, tests requ
 
 #### D2-F. Container image scanning (Sandbox & DevOps)
 
+- **Status:** Done (Day 2). The CI `images` job and the release workflow scan all four images with a pinned, checksum-verified Trivy; exceptions with expiry dates in `.trivyignore.yaml`. Passing on GitHub still to be confirmed after push.
 - **Objective:** Trivy scans of the api, worker, web, and sandbox images in CI.
 - **Dependencies:** none.
 - **Acceptance criteria:** CI fails on fixable HIGH or CRITICAL findings; accepted exceptions listed in a checked-in ignore file with reasons and expiry dates; action pinned by commit SHA.
@@ -116,6 +128,7 @@ Each item: objective, owner agent, dependencies, acceptance criteria, tests requ
 
 #### D2-G. CI deploy smoke test (Sandbox & DevOps)
 
+- **Status:** Done (Day 2). The CI `smoke` job runs `infra/ci/smoke.sh` against the Compose stack, including the `TRUST_PROXY` checks. Passing on GitHub still to be confirmed after push.
 - **Objective:** A CI job that runs `docker compose -f deploy/compose.yml config`, brings the stack up with generated secrets, and probes `GET /api/health` and the worker's `/health`.
 - **Dependencies:** none.
 - **Acceptance criteria:** job fails if any service is unhealthy or `migrate` exits non-zero; logs collected on failure; stack torn down.
@@ -123,6 +136,7 @@ Each item: objective, owner agent, dependencies, acceptance criteria, tests requ
 
 #### D2-H. Publish the sandbox image (Sandbox & DevOps)
 
+- **Status:** Done (Day 2). `release-images.yml` scans, then publishes `sandbox-node` with the app images, with provenance and SBOM.
 - **Objective:** Build and publish `codepilot/sandbox-node` alongside the app images on `v*` tags, with provenance and SBOM.
 - **Dependencies:** D2-F (scanned before publish).
 - **Acceptance criteria:** the release workflow publishes four images; `docs/deployment.md` documents pulling it instead of building.
@@ -130,6 +144,7 @@ Each item: objective, owner agent, dependencies, acceptance criteria, tests requ
 
 #### D2-I. OpenTelemetry collector example and queue and stage metrics (Sandbox & DevOps)
 
+- **Status:** Done (Day 2). Worker OpenTelemetry metrics ([ADR 0020](decisions/0020-worker-metrics.md)), an optional collector and Prometheus overlay (`deploy/compose.monitoring.yml`, `infra/monitoring/`) with tested alert rules, and a `monitoring-config` CI job.
 - **Objective:** A documented collector configuration for the Compose stack, plus metrics for queue depth, job outcomes, and stage durations.
 - **Dependencies:** none.
 - **Acceptance criteria:** metrics exported over OTLP with no task content in labels; collector example optional (stack still runs without it); documented in `docs/deployment.md`.
@@ -258,6 +273,21 @@ Each item: objective, owner agent, dependencies, acceptance criteria, tests requ
   - An evaluation run on a stronger model (hosted, or a larger local model) with `--repeat 3`, committed under `docs/evaluation/results/`.
   - A release-readiness assessment with a go or no-go recommendation and the remaining accepted risks.
 - **Tests required:** everything above, executed, with results recorded rather than claimed.
+
+## Follow-ups from Day 1 and Day 2
+
+Found while integrating Day 1 and Day 2. Each is small; owners and days are proposals for the Orchestrator.
+
+| Follow-up | Why | Owner | When |
+| --- | --- | --- | --- |
+| Reconcile issues closed or deleted on GitHub while no webhook arrived | The import lists open issues only and never removes rows, so missed `closed`/`deleted` webhooks leave stale open issues ([ADR 0021](decisions/0021-issue-import-and-user-settings-scope.md)) | Backend | Before D6-A |
+| Close the delete-versus-import race | An `issues.deleted` webhook during an import can let the import re-create the deleted issue, because no row (tombstone) is left to compare against | Backend | Before D6-A |
+| Order `recentPullRequests` by last update, or say it is by open time | The dashboard lists the 5 newest PRs by `pull_requests.created_at` (open time) while showing GitHub's last update | Backend, Frontend | Day 3 or 4 |
+| Add the new routes to the e2e fixture API | `apps/web/e2e/fixture-api.mjs` has no `/installations`, `/audit-logs`, `/me/settings`, `/tasks/:id/runs`, or `/repositories/:id/issues/sync`; D4-A pages need them | Frontend | Day 3 (with D3-A) |
+| Make the web `/api` proxy set `X-Forwarded-For` to its own peer | Today the proxy forwards the header unchanged, so `TRUST_PROXY=1` is only safe behind a TLS proxy that is the only path to the web port ([deployment.md](deployment.md#client-ips-behind-proxies)); setting it from the socket peer would make `1` safe without a front proxy | Frontend | Day 3 |
+| Show a friendly message for `429` in the web app | Rate-limited actions should say when to retry (`Retry-After`) instead of a generic error | Frontend | Day 3 (with D3-A) |
+| Confirm the new CI jobs pass on GitHub | `images`, `smoke`, and `monitoring-config` were verified locally only; confirm them on the first push of `release/v1-hardening` | Sandbox & DevOps | After push |
+| Bump `NPM_VERSION` in the sandbox image and drop the tar entries from `.trivyignore.yaml` | npm 11.21.3 bundles a vulnerable tar; once an npm release bundling tar >= 8.0.2 is two weeks old, bump `services/sandbox-runner/Dockerfile` and remove the exceptions (they expire 2027-01-15 and the scan fails after that) | Sandbox & DevOps | By 2027-01-15 |
 
 ## Dependency graph
 
