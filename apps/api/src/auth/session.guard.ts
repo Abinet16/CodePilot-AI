@@ -12,14 +12,32 @@ export interface AuthedRequest extends Request {
   authUser?: AuthUser;
 }
 
+type ResolvedSession = Awaited<ReturnType<SessionService["resolve"]>>;
+
+const RESOLVED_SESSION = Symbol("resolvedSession");
+
+/**
+ * The request's session, looked up at most once per request: the global rate
+ * limiter needs it (to key limits by user) before SessionGuard runs, and both
+ * share this result. Null without a cookie or for an invalid, expired, or
+ * revoked one.
+ */
+export function resolveRequestSession(req: Request, sessions: SessionService): Promise<ResolvedSession> {
+  const memo = req as Request & { [RESOLVED_SESSION]?: Promise<ResolvedSession> };
+  if (!memo[RESOLVED_SESSION]) {
+    const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+    memo[RESOLVED_SESSION] = token ? sessions.resolve(token) : Promise.resolve(null);
+  }
+  return memo[RESOLVED_SESSION];
+}
+
 @Injectable()
 export class SessionGuard implements CanActivate {
   constructor(private readonly sessions: SessionService) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<AuthedRequest>();
-    const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
-    const session = token ? await this.sessions.resolve(token) : null;
+    const session = await resolveRequestSession(req, this.sessions);
     if (!session) throw new UnauthorizedException();
     req.authUser = { id: session.user.id, githubLogin: session.user.githubLogin };
     return true;

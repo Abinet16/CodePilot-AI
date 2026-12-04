@@ -2,7 +2,8 @@
 // It serves fixed data in the shapes of @codepilot/contracts, keeps state in memory,
 // and records every POST and PUT so tests can assert on what the UI sent.
 // Not for production: it has no authentication and no persistence.
-import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
+import { STATUS_CODES, createServer } from "node:http";
 import process from "node:process";
 import { URL } from "node:url";
 
@@ -401,6 +402,9 @@ createServer((req, res) => {
       body = null;
     }
     const [status, payload] = route(req.method ?? "GET", url.pathname, url.searchParams, body);
-    res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(payload));
+    // Errors take the API's ApiError envelope, with the request id echoed as x-request-id.
+    const requestId = randomUUID();
+    const sent = status >= 400 ? { statusCode: status, error: STATUS_CODES[status] ?? "Error", ...payload, requestId } : payload;
+    res.writeHead(status, { "content-type": "application/json", "x-request-id": requestId }).end(JSON.stringify(sent));
   });
 }).listen(PORT, () => process.stdout.write(`fixture API on http://localhost:${PORT}\n`));

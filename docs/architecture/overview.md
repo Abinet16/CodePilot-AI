@@ -1,25 +1,29 @@
 # Architecture overview
 
-CodePilot AI is a **modular monolith API** plus a **separate worker** for long-running agent jobs, with untrusted code execution pushed into an **isolated sandbox runner**.
+CodePilot AI is a **modular monolith API** plus a **separate worker** for long-running agent jobs. Untrusted repository code runs only in **disposable sandbox containers**, which the worker starts on the host's Docker daemon through the `services/sandbox-runner` library. The sandbox runner is not a network service: it is a package the worker imports and calls in its own process.
 
+```mermaid
+flowchart TB
+  browser[Browser] -- HTTPS --> web["apps/web (Next.js)"]
+  github[(GitHub)] -- "webhooks: signature-verified, deduped by delivery id" --> web
+  web -- "/api proxy" --> api["apps/api (NestJS)"]
+  api -- "OAuth, installation-scoped REST" --> github
+  api -- Prisma --> pg[(PostgreSQL)]
+  api -- "BullMQ job: { taskId } only" --> redis[(Redis)]
+  redis --> worker
+  subgraph workerproc ["apps/worker (one Node process)"]
+    worker["pipeline, stages, git"]
+    sandboxlib["@codepilot/sandbox-runner (DockerSandbox, in-process library)"]
+    worker --> sandboxlib
+  end
+  worker -- Prisma --> pg
+  worker -- "git fetch/push, REST (installation tokens)" --> github
+  worker -- "planning, patches, repairs" --> llm[LLM provider]
+  sandboxlib -- "docker CLI over the mounted socket" --> daemon[Host Docker daemon]
+  daemon --> box["Sandbox container, one per command, removed after the run: no credentials, no DB URL, no Docker socket, fixed minimal environment; install: bridge network, checks: --network none"]
 ```
- Browser ──HTTPS──▶ apps/web (Next.js)
-                        │ REST
-                        ▼
-                  apps/api (NestJS) ──────────────▶ GitHub API (App installation tokens)
-                   │          │  ▲ webhooks (signature-verified, deduped by delivery id)
-          Prisma   │          │ BullMQ: { taskId } only
-                   ▼          ▼
-              PostgreSQL     Redis
-                   ▲          │
-                   │          ▼
-                  apps/worker (agent orchestration)
-                   │   │
-                   │   └──▶ LLM provider (planning, patching, explanations)
-                   ▼
-         services/sandbox-runner (ephemeral container per check run;
-         no DB creds, no GitHub creds, no Docker socket, restricted network)
-```
+
+The worker holds the Docker socket; the sandbox containers never do. Whoever controls that socket is root on the host, which is why the worker runs on a dedicated host or VM ([ADR 0015](../decisions/0015-deployment.md), [deployment topology](./deployment-topology.md)). Module and package dependencies are in [modules.md](./modules.md).
 
 ## Boundaries
 
@@ -27,8 +31,8 @@ CodePilot AI is a **modular monolith API** plus a **separate worker** for long-r
 | --- | --- | --- |
 | `apps/web` | UI, plan/diff review, approvals | Hold GitHub tokens or call the LLM |
 | `apps/api` | Auth, GitHub App, webhooks, task CRUD, approvals, audit | Run repository code or long agent work in the request path |
-| `apps/worker` | State machine execution, context retrieval, LLM calls, git operations | Execute repository code directly (delegates to sandbox) |
-| `services/sandbox-runner` | Running configured command profiles in a disposable container | Receive credentials, the DB URL, or arbitrary commands |
+| `apps/worker` | State machine execution, context retrieval, LLM calls, git operations, starting sandbox containers | Execute repository code in its own process (it always goes through a sandbox container) |
+| `services/sandbox-runner` | A library the worker calls in-process: builds the `docker run` arguments for one validated command profile, runs it through the Docker CLI, bounds and masks its output, removes the container, and sweeps leftovers | Pass credentials, the DB URL, the worker's environment, or the Docker socket into a container; run anything but a validated command profile |
 | `packages/contracts` | Task statuses, transitions, plan schema, queue payloads | Depend on any runtime service |
 | `packages/agent-core` | Path, command, and repair policies; file filtering, project detection, symbol extraction, chunking, context budgeting; planning prompt, output schema, plan validation, model pricing | Perform I/O beyond the workspace path checks |
 | `packages/github` | GitHub App JWT, installation tokens, installation-scoped REST calls (shared by API and worker) | Persist or log tokens |

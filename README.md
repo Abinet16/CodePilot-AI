@@ -20,13 +20,26 @@ packages/agent-core    Safety policies, analysis (filtering, project detection, 
 packages/github        GitHub App auth and installation-scoped REST calls (API + worker)
 packages/observability Structured JSON logging with request/task context, OpenTelemetry tracing (API + worker)
 packages/config        Shared tsconfig and Jest preset
-services/sandbox-runner  Isolated, resource-limited Docker execution of configured check commands
+services/sandbox-runner  Library the worker calls in-process to run check commands in isolated, resource-limited Docker containers
 prisma/                Schema and migrations
 tests/agent-evals      Benchmark fixture repositories for the evaluation harness (apps/worker/eval)
 infra/docker/          Production Dockerfile (api, worker, web targets) and the image health check
 deploy/                Production Compose stack, env template, and init script
-docs/                  Architecture, data model, threat model, ADRs, evaluation results, deployment guide
+docs/                  Product requirements, roadmap, architecture, data model, threat model, ADRs, evaluation results, deployment guide
 ```
+
+## Documentation
+
+| Start here | For |
+| --- | --- |
+| [docs/PRD.md](docs/PRD.md) | Problem, users, v1 scope, requirements, success metrics |
+| [docs/DEVELOPMENT-ROADMAP.md](docs/DEVELOPMENT-ROADMAP.md) | What is done, the hardening plan, accepted risks |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System overview, module and deployment diagrams, all ADRs |
+| [docs/DATABASE.md](docs/DATABASE.md) | Schema, migrations, data model |
+| [docs/API-CONTRACTS.md](docs/API-CONTRACTS.md) | Endpoints and shared contracts |
+| [docs/AGENT-WORKFLOW.md](docs/AGENT-WORKFLOW.md) | The pipeline and state machine |
+| [docs/SECURITY.md](docs/SECURITY.md) | Threat model, test coverage, trust boundaries |
+| [docs/deployment.md](docs/deployment.md) | Running it in production |
 
 ## Getting started
 

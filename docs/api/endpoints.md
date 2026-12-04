@@ -56,14 +56,57 @@ A task the user cannot see is reported as `404`, exactly like a task that does n
 | GET | `/dashboard` | session | `DashboardResponse`: task counts per status group, the review queue (tasks awaiting plan approval or PR review, oldest first, max 10), the 10 newest tasks, PR counts by status, visible and enabled repositories, and the user's model usage over the last 30 days. Built from the same visibility rule as `/tasks`. |
 | GET | `/usage?days=` | session | `UsageReport` for the signed-in user's own model calls over `days` (1–90, default 30) whole UTC days: totals, one entry per day (empty days included), and breakdowns by model, provider, and repository. Costs are list-price estimates. |
 
+## Errors
+
+Every error response, from any route or from the middleware in front of them, has the same JSON body (`ApiError` in `@codepilot/contracts`):
+
+```json
+{
+  "statusCode": 400,
+  "error": "Bad Request",
+  "message": "Invalid request body",
+  "issues": [{ "path": "description", "message": "Too small: expected string to have >=10 characters" }],
+  "requestId": "3f0b1d1e-9a43-4c1e-8f7d-0c5c2b8a9e11"
+}
+```
+
+- `error` is the HTTP reason phrase for `statusCode`; `message` is a single string that is safe to show to a user.
+- `issues` appears only on request validation failures (`400`): `path` is the dotted path into the body or query (`""` for the whole value).
+- `requestId` equals the `x-request-id` response header and appears on every server log line for the request. Quote it when reporting a problem. A caller may send its own `x-request-id` (8–128 characters of `[A-Za-z0-9._-]`); anything else is replaced.
+- Malformed JSON is a `400` with the fixed message `Malformed JSON in request body`; the body is never echoed back.
+- An unexpected failure is a `500` with the message `Internal server error`. Its details (stack, SQL, error text) are logged with the request id and never sent.
+
+## Rate limits
+
+Requests are counted per **user** when they carry a valid session cookie, and per **client IP** otherwise (an invalid or revoked cookie counts as anonymous). IPv6 clients are grouped by /64. Counters are fixed windows of `RATE_LIMIT_WINDOW_SECONDS` (default 60) stored in Redis, so they hold across API replicas.
+
+| Routes | Limit per window (default) | Variable |
+| --- | --- | --- |
+| `GET /auth/github/login`, `GET /auth/github/callback` (one shared counter) | 20 | `RATE_LIMIT_AUTH` |
+| `POST /tasks` | 20 | `RATE_LIMIT_TASK_CREATE` |
+| `POST /tasks/:id/plan/approve`, `POST /tasks/:id/plan/request-changes`, `POST /tasks/:id/pull-request` (one shared counter) | 30 | `RATE_LIMIT_TASK_ACTIONS` |
+| `POST /github/webhooks` (per IP: GitHub's delivery addresses vary, and the signature is the real control) | 600 | `RATE_LIMIT_WEBHOOKS` |
+| `GET /health`, `GET /health/live` | not limited (probed by orchestrators) | |
+| Every other route (one shared counter) | 300 | `RATE_LIMIT_DEFAULT` |
+
+A route with its own limit is counted only against that limit, not also against the default one. Responses carry `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` (seconds). Over the limit, the API answers `429` with a `Retry-After` header (seconds until the window resets) and the error envelope, e.g. `"message": "Too many requests. Try again in 42 seconds."`. Requests are counted before validation, so invalid ones count too.
+
+If Redis is unreachable or does not answer within 500 ms, requests are **allowed** (rate limiting fails open) and a warning is logged at most once a minute. `RATE_LIMIT_ENABLED=false` turns limiting off.
+
+**Client IPs behind a proxy.** By default the API ignores `X-Forwarded-For` and uses the connecting address, so a client cannot choose its own IP. Behind proxies, set `TRUST_PROXY` to the number of proxy hops in front of the API (or a comma-separated list of proxy addresses, subnets, or `loopback`/`linklocal`/`uniquelocal`); `true` is refused. In the Compose stack every request reaches the API through the web container, which passes on the `X-Forwarded-For` it received, so without `TRUST_PROXY` all anonymous traffic shares one counter: set `TRUST_PROXY=1` there, and make sure the TLS proxy in front of the web container overwrites or appends to `X-Forwarded-For` (Caddy, and nginx with `$proxy_add_x_forwarded_for`, do).
+
 ## Status codes
 
 | Code | Meaning |
 | --- | --- |
-| 400 | Invalid body, UUID, OAuth state, or missing webhook headers |
+| 400 | Invalid body, query, UUID, OAuth state, or missing webhook headers; malformed JSON |
 | 403 | Authenticated, but below the GitHub permission the action needs |
-| 404 | Not found, or not visible to this user |
+| 404 | Not found, not visible to this user, or no such route |
 | 409 | Conflicts with current state (repository disabled, installation inactive, task already finished, plan not under review, revision limit reached, patch not the verified one under review) |
 | 401 | No/expired/revoked session, or bad webhook signature |
+| 413 | Request body over 5 MB |
+| 415 | A request body that is not `application/json` |
+| 429 | Rate limit exceeded; see `Retry-After` |
+| 500 | Unexpected server error (details only in the server log, under the request id) |
 | 502 | GitHub API call failed during login |
-| 503 | GitHub App not configured on this server (development only), or the task queue is unavailable |
+| 503 | GitHub App not configured on this server (development only), the task queue is unavailable, or the database is unreachable |
