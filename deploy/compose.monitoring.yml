@@ -1,0 +1,62 @@
+# Optional overlay: an OpenTelemetry Collector and Prometheus next to the stack, with the
+# example configuration in infra/monitoring/. The stack runs the same without it.
+#
+#   docker compose -f deploy/compose.yml -f deploy/compose.monitoring.yml --env-file deploy/.env up -d
+#   open http://127.0.0.1:9090/alerts
+#
+# The api and worker export traces and metrics to the collector over OTLP/HTTP; Prometheus
+# scrapes the collector and evaluates infra/monitoring/alerts.yml. Neither is published
+# beyond loopback. See docs/deployment.md#monitoring.
+
+services:
+  api:
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_METRIC_EXPORT_INTERVAL: ${OTEL_METRIC_EXPORT_INTERVAL:-60000}
+
+  worker:
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_METRIC_EXPORT_INTERVAL: ${OTEL_METRIC_EXPORT_INTERVAL:-60000}
+
+  otel-collector:
+    image: ${OTEL_COLLECTOR_IMAGE:-otel/opentelemetry-collector-contrib:0.165.0}
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    volumes:
+      - ../infra/monitoring/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256m }
+
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v3.16.0}
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-15d}
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    volumes:
+      - ../infra/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../infra/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - promdata:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    depends_on:
+      - otel-collector
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 512m }
+
+volumes:
+  promdata:

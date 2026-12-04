@@ -1,0 +1,121 @@
+# Unit tests for alerts.yml:
+#   docker run --rm --entrypoint promtool -v "$PWD/infra/monitoring:/cfg:ro" -w /cfg prom/prometheus:v3.16.0 \
+#     test rules alerts.test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: worker down once its queue gauge disappears while the collector is up
+    interval: 1m
+    input_series:
+      - series: 'up{job="otel-collector",instance="otel-collector:8889"}'
+        values: "1x20"
+      - series: 'codepilot_queue_jobs{job="codepilot-worker",instance="w1",messaging_destination_name="agent-tasks",codepilot_queue_state="waiting"}'
+        values: "0x4 _x15"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CodePilotWorkerDown
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: CodePilotWorkerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: codepilot-worker
+            exp_annotations:
+              summary: No CodePilot worker is reporting metrics
+              description: >-
+                No worker has reported queue depth for 5+ minutes: every worker is stopped,
+                crash-looping, or cannot reach Redis. Tasks are not being processed.
+                Check `docker compose ps worker` and the worker's /health.
+
+  - name: no worker-down alert when the collector itself is down (that has its own alert)
+    interval: 1m
+    input_series:
+      - series: 'up{job="otel-collector",instance="otel-collector:8889"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: CodePilotWorkerDown
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: CodePilotTelemetryPipelineDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: otel-collector
+              instance: otel-collector:8889
+            exp_annotations:
+              summary: Prometheus cannot scrape the OpenTelemetry Collector
+              description: No CodePilot metrics are arriving, so the other alerts cannot fire. Check the otel-collector container.
+
+  - name: a growing backlog alerts, and two workers reporting the same queue are not added up
+    interval: 1m
+    input_series:
+      - series: 'codepilot_queue_jobs{job="codepilot-worker",instance="w1",messaging_destination_name="agent-tasks",codepilot_queue_state="waiting"}'
+        values: "1+1x60"
+      - series: 'codepilot_queue_jobs{job="codepilot-worker",instance="w2",messaging_destination_name="agent-tasks",codepilot_queue_state="waiting"}'
+        values: "1+1x60"
+    alert_rule_test:
+      # Pending, not firing yet: the condition must hold for 15 minutes.
+      - eval_time: 10m
+        alertname: CodePilotQueueBacklogGrowing
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: CodePilotQueueBacklogGrowing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              messaging_destination_name: agent-tasks
+            exp_annotations:
+              summary: "Queue agent-tasks has had waiting jobs for 30 minutes and keeps growing"
+              description: Workers are not keeping up (too few, stuck, or every job slow). Check worker concurrency, stage durations, and the model provider.
+
+  - name: a steady backlog that is being worked off does not alert
+    interval: 1m
+    input_series:
+      - series: 'codepilot_queue_jobs{job="codepilot-worker",instance="w1",messaging_destination_name="agent-tasks",codepilot_queue_state="waiting"}'
+        values: "60-1x59"
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: CodePilotQueueBacklogGrowing
+        exp_alerts: []
+
+  - name: stage failure rate above 25 percent
+    interval: 1m
+    input_series:
+      - series: 'codepilot_stage_duration_seconds_count{job="codepilot-worker",instance="w1",codepilot_stage="RUNNING_CHECKS",codepilot_stage_outcome="ok"}'
+        values: "0+1x60"
+      - series: 'codepilot_stage_duration_seconds_count{job="codepilot-worker",instance="w1",codepilot_stage="RUNNING_CHECKS",codepilot_stage_outcome="error"}'
+        values: "0+1x60"
+      - series: 'codepilot_stage_duration_seconds_count{job="codepilot-worker",instance="w1",codepilot_stage="PLANNING",codepilot_stage_outcome="ok"}'
+        values: "0+1x60"
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: CodePilotStageFailureRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              codepilot_stage: RUNNING_CHECKS
+            exp_annotations:
+              summary: "More than 25% of RUNNING_CHECKS stages fail or time out"
+              description: Failed stages are recorded per task with a reason; look at recent failed tasks and the worker logs for this stage.
+
+  - name: API 5xx rate from span metrics
+    interval: 1m
+    input_series:
+      - series: 'traces_span_metrics_calls_total{job="codepilot-api",service_name="codepilot-api",span_kind="SPAN_KIND_SERVER",span_name="GET /api/tasks",status_code="STATUS_CODE_UNSET"}'
+        values: "0+50x30"
+      - series: 'traces_span_metrics_calls_total{job="codepilot-api",service_name="codepilot-api",span_kind="SPAN_KIND_SERVER",span_name="GET /api/tasks",status_code="STATUS_CODE_ERROR"}'
+        values: "0+10x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CodePilotApi5xxRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: More than 5% of API requests answer 5xx
+              description: Look up failing requests by request id in the API logs; 503s usually mean PostgreSQL or Redis is unreachable.
