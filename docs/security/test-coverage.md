@@ -2,7 +2,7 @@
 
 Traceability from every row of the [threat model](threat-model.md) to the automated tests that back it, or to the reason it is accepted. Rows are in threat-model order. A test is cited as `file › test name`.
 
-**Status:** ✅ covered by tests that predate week 9 · 🆕 newly covered or strengthened in week 9 (for #68 and #69: added with the rate limiting and error envelope work) · 🔍 checked by hand during the deployment verification, no automated test · ⚠️ accepted risk (reason given)
+**Status:** ✅ covered by tests that predate week 9 · 🆕 newly covered or strengthened in week 9 (for #68 and #69: added with the rate limiting and error envelope work; for #70 and #71: added with the Day 2 image scanning and deployment smoke test) · 🔍 checked by hand during the deployment verification, no automated test · ⚠️ accepted risk (reason given)
 
 **Paths:** `core/` = `packages/agent-core/src/`, `contracts/` = `packages/contracts/src/`, `github/` = `packages/github/src/`, `obs/` = `packages/observability/src/`, `sandbox/` = `services/sandbox-runner/`, `api/` = `apps/api/`, `worker/` = `apps/worker/`, `web/` = `apps/web/src/`. Files under `test/` are integration suites (`pnpm test:integration`); the rest are unit tests (`pnpm test`).
 
@@ -10,12 +10,12 @@ Traceability from every row of the [threat model](threat-model.md) to the automa
 
 | | Rows |
 | --- | --- |
-| Threat-model rows | 69 (60 before week 9, plus 3 new rows, 4 deployment rows, and 2 API hardening rows) |
-| Covered by tests | 63 (#35 only in part) |
-| of which newly covered or strengthened in week 9, or added since | 29 |
+| Threat-model rows | 71 (60 before week 9, plus 3 new rows, 4 deployment rows, 2 API hardening rows, and 2 deployment-check rows) |
+| Covered by tests or CI gates | 65 (#35 and #71 only in part) |
+| of which newly covered or strengthened in week 9, or added since | 31 |
 | Covered by tests that already existed | 34 |
 | Checked by hand in the deployment verification, no automated test | 2 (#64, #65) |
-| Accepted risk (no automated test possible or meaningful) | 5 (#35 in part, #50, #63, #66, #67) |
+| Accepted risk (no automated test possible or meaningful) | 6 (#35 in part, #50, #63, #66, #67, #71 in part) |
 | Bugs found and fixed | 3: unfenced repository file names in the planning prompt (#36), database blips failing tasks permanently (#61), form-encoded bodies accepted (#58) |
 
 ## Matrix
@@ -91,6 +91,8 @@ Traceability from every row of the [threat model](threat-model.md) to the automa
 | 67 | Database and Redis passwords visible to other processes on the host (deployment row) | ⚠️ Accepted: host-local exposure only; `deploy/.env` is mode 600 | ⚠️ |
 | 68 | API abuse: sign-in brute force, task or review spam, request floods (API hardening row) | `api/test/rate-limit.int-spec.ts › limits sign-in per IP: 429 with Retry-After and the error envelope once the limit is spent`, `› counts signed-in users separately…`, `› keys a forged session cookie by IP…`, `› applies the stricter task-creation limit before the default one`, `› never limits health checks`, `› lets a normal webhook burst from one IP through…`, `› ignores X-Forwarded-For, so a client cannot pick a new IP to escape its limit`, `› fails open: requests are allowed rather than refused`; `api/src/rate-limit/redis-throttler.storage.spec.ts` (all); `api/src/rate-limit/rate-limit.guard.spec.ts` (all); `api/src/config.spec.ts › refuses TRUST_PROXY=true…`; `api/test/authorization-matrix.int-spec.ts` (all pass with the limiter active) | 🆕 |
 | 69 | Error responses leak internals (API hardening row) | `api/src/common/api-error.filter.spec.ts › turns anything else into a generic 500, logging the full error but never sending it`, `› maps an unhandled Prisma P2025 to 404 and P2002 to 409 without leaking the query`, `› maps database connection failures to 503 and logs them`, and the rest of the file; `api/src/common/api-error.filter.spec.ts › replaces a JSON parse error with a fixed 400 that does not echo the body`; `api/test/error-envelope.int-spec.ts › an unexpected failure is a generic 500 that leaks nothing`, `› malformed JSON gets a fixed message that does not echo the body`, and the 400, 401, 404, and 415 envelope tests | 🆕 |
+| 70 | Known-vulnerable packages ship in an image (deployment-check row) | CI gate, not a unit test: `.github/workflows/ci.yml › images` builds the api, worker, web, and sandbox-node images and runs `infra/ci/scan-image.sh` (Trivy 0.76.2, SHA-256 verified by `.github/actions/setup-trivy`), failing on fixable HIGH/CRITICAL findings not accepted in `.trivyignore.yaml`; `release-images.yml` runs the same gate before pushing. Verified locally on 2026-12-04: all four images pass; before the Dockerfile hardening the sandbox image had 37 fixable HIGH/CRITICAL findings (Debian `apt`, PAM, zstd, zlib; npm's bundled tar, pacote, sigstore, cross-spawn, brace-expansion, picomatch, ip-address), now 19, all in npm's bundled tar and accepted until 2027-01-15 | 🆕 |
+| 71 | A client picks its own IP to escape per-IP rate limits behind proxies (deployment-check row) | `infra/ci/smoke.sh` (CI `smoke` job) against the real images: with `TRUST_PROXY` empty, two requests with different `X-Forwarded-For` values share one counter through the web container and directly to the API; with `TRUST_PROXY=1` and an nginx proxy in front, different client addresses get separate counters, a client sending a forged `X-Forwarded-For` through the proxy stays on its own counter, and a second real client of the proxy gets a fresh one (asserted on `X-RateLimit-Remaining`); `api/test/rate-limit.int-spec.ts › ignores X-Forwarded-For…` and `api/src/config.spec.ts › refuses TRUST_PROXY=true…` (#68). ⚠️ Accepted: with the shipped default, anonymous clients share the web container's counter, so one client can spend the sign-in limit for everyone until the operator sets `TRUST_PROXY=1` behind a TLS proxy (documented in `deploy/.env.example` and `docs/deployment.md`) | 🆕 ⚠️ |
 
 ## Running the suites
 
