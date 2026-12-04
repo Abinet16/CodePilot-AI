@@ -16,7 +16,9 @@ import { WorkspaceManager } from "./analysis/workspace";
 import { loadConfig } from "./config";
 import { startHealthServer } from "./health";
 import { instrumentStages, traceModel, traceSandbox, workerLogger } from "./instrumentation";
+import type { TaskJobResult } from "./job-processor";
 import { TASK_WORKER_OPTIONS, createTaskProcessor } from "./job-processor";
+import { workerMetrics } from "./metrics";
 import { createModels } from "./model/factory";
 import { createPatchStage } from "./patching/patch-stage";
 import { createRepairStage } from "./patching/repair-stage";
@@ -151,8 +153,16 @@ async function main(): Promise<void> {
     { connection, concurrency: config.WORKER_CONCURRENCY, ...TASK_WORKER_OPTIONS },
   );
 
-  worker.on("failed", (job, err) => log.error({ jobId: job?.id, taskId: job?.data.taskId, err, willRetry: job ? job.attemptsMade < (job.opts.attempts ?? 1) : false }, "job failed"));
-  log.info({ queue: QUEUES.AGENT_TASKS, concurrency: config.WORKER_CONCURRENCY, tracing: telemetry.enabled }, "worker consuming");
+  const metrics = workerMetrics();
+  worker.on("completed", (_job, result: TaskJobResult) => metrics.recordTaskOutcome(result.status));
+  worker.on("failed", (job, err) => {
+    metrics.recordTaskOutcome("job_failed");
+    log.error({ jobId: job?.id, taskId: job?.data.taskId, err, willRetry: job ? job.attemptsMade < (job.opts.attempts ?? 1) : false }, "job failed");
+  });
+  // Read-only handle for the queue depth gauge, sampled at each metrics export.
+  const taskQueue = telemetry.metricsEnabled ? new Queue(QUEUES.AGENT_TASKS, { connection }) : null;
+  if (taskQueue) metrics.observeQueueDepth([taskQueue]);
+  log.info({ queue: QUEUES.AGENT_TASKS, concurrency: config.WORKER_CONCURRENCY, tracing: telemetry.enabled, metrics: telemetry.metricsEnabled }, "worker consuming");
 
   // One scheduler entry across all workers: BullMQ keeps a single repeating job, whoever upserts it.
   const maintenance = new Queue(QUEUES.MAINTENANCE, { connection });
@@ -204,6 +214,7 @@ async function main(): Promise<void> {
       onDrainTimeout: () => log.warn("jobs still running at the shutdown deadline; they will be redelivered once their locks lapse"),
       steps: [
         { name: "maintenance queue", run: () => maintenance.close() },
+        { name: "task queue (metrics)", run: async () => taskQueue?.close() },
         { name: "health endpoint", run: async () => health?.close() },
         { name: "database", run: () => prisma.$disconnect() },
         { name: "redis", run: async () => connection.disconnect() },
