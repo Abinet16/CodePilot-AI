@@ -2,7 +2,7 @@
 
 - Status: v1 scope, describing what is built on `release/v1-hardening` and what the hardening plan adds before `v1.0.0`
 - Owner: System Architect
-- Last updated: 2026-12-03
+- Last updated: 2026-12-04
 
 Related: [architecture](ARCHITECTURE.md) · [roadmap](DEVELOPMENT-ROADMAP.md) · [security](SECURITY.md) · [evaluation](evaluation/README.md)
 
@@ -46,8 +46,9 @@ Everything in this section is implemented on `release/v1-hardening` unless marke
 | Area | v1 includes |
 | --- | --- |
 | Sign-in and access | Sign in with GitHub; opaque, revocable sessions stored as hashes; repository access derived from the user's GitHub permissions at sign-in and revoked by webhooks ([ADR 0003](decisions/0003-github-derived-access-and-opaque-sessions.md)) |
-| GitHub App | Installation and repository webhooks with signature verification and delivery dedupe; issues imported from webhooks; per-repository enable/disable (WRITE+) |
+| GitHub App | Installation and repository webhooks with signature verification and delivery dedupe; issues imported from webhooks and, when a repository is enabled, from GitHub's API in the background with bounded retries ([ADR 0021](decisions/0021-issue-import-and-user-settings-scope.md)); per-repository enable/disable (WRITE+) |
 | Tasks | Create from an open issue or a description (WRITE+); cancel at any active stage; filter and page task lists by status group and repository |
+| API | One error envelope with a request id and Redis-backed rate limits ([ADR 0019](decisions/0019-api-error-format-and-rate-limiting.md)); an OpenAPI 3.1 document at `/api/openapi.json` generated from the Zod contracts; sorting and cursor pagination on every growing list; installations, audit-log, and user settings endpoints ([ADR 0021](decisions/0021-issue-import-and-user-settings-scope.md)) |
 | Analysis | Pin the default branch's head SHA; shallow, hardened fetch; file filtering (secrets never opened); project detection; symbols, chunks, full-text index; bounded context package ([ADR 0004](decisions/0004-repository-analysis-and-retrieval.md)) |
 | Planning | Structured plan validated by schema, path policy, and file existence at the pinned commit; approve or request changes (up to 3 versions); optional auto-approval per task ([ADR 0005](decisions/0005-structured-planning-and-orchestration.md)) |
 | Patching | Exact find/replace edits limited to the plan's files and change kinds; size limits; committed on a `codepilot/…` branch; every attempt versioned ([ADR 0006](decisions/0006-patch-generation-and-git-workflow.md)) |
@@ -55,10 +56,10 @@ Everything in this section is implemented on `release/v1-hardening` unless marke
 | Pull requests | Reviewer requests a draft PR for the verified patch; idempotent push and PR creation; neutralized PR body with evidence and an AI-authorship note; PR state tracked by webhooks and reconciliation ([ADR 0008](decisions/0008-pull-request-integration.md)) |
 | Providers | Anthropic (default), Gemini, Ollama; usage priced per call; per-task token budget ([ADR 0009](decisions/0009-pluggable-model-providers.md)) |
 | Dashboard | Review queue, activity, PRs, spend; task page with progress, plan and patch versions, diff viewer, checks, PR, execution log, model calls; repository and usage pages ([ADR 0010](decisions/0010-developer-dashboard.md), [ADR 0014](decisions/0014-ui-ant-design-and-tailwind.md)) |
-| Observability | Structured JSON logs with request and task context; OpenTelemetry traces per request, task job, stage, model call, git and sandbox command ([ADR 0011](decisions/0011-structured-logging-and-tracing.md)) |
-| Deployment | Production images, single-host Compose stack, migrations on deploy, health endpoints, graceful shutdown ([ADR 0015](decisions/0015-deployment.md)) |
+| Observability | Structured JSON logs with request and task context; OpenTelemetry traces per request, task job, stage, model call, git and sandbox command ([ADR 0011](decisions/0011-structured-logging-and-tracing.md)); worker metrics for queue depth, task outcomes, stage and sandbox durations, and model tokens, with an optional collector and Prometheus overlay ([ADR 0020](decisions/0020-worker-metrics.md)) |
+| Deployment | Production images, single-host Compose stack, migrations on deploy, health endpoints, graceful shutdown ([ADR 0015](decisions/0015-deployment.md)); Trivy scans of all four images and a Compose smoke test in CI; the sandbox image published with the app images |
 | Quality | Threat model with a test-coverage matrix ([ADR 0012](decisions/0012-security-and-failure-testing.md)); evaluation benchmark ([ADR 0013](decisions/0013-agent-evaluation.md)) |
-| **Planned** | Consistent error envelope and rate limiting ([ADR 0019](decisions/0019-api-error-format-and-rate-limiting.md)); OpenAPI from the Zod contracts; sorting and pagination on all lists; installation, audit-log, and settings read endpoints; image scanning and a deploy smoke test in CI; frontend polish (theme toggle, toasts, skeletons, validation, mobile navigation) and the remaining pages (integrations, settings, issues, landing, auth and error pages) ([ADR 0016](decisions/0016-frontend-data-fetching.md)); install-step egress restriction and disk quotas for the sandbox; per-stage token budgets, a baseline check run, read-only tool calling ([ADR 0017](decisions/0017-bounded-read-only-tool-calling.md)), and more evaluation metrics; a recorded release gate |
+| **Planned** | Frontend polish (theme toggle, toasts, skeletons, validation, mobile navigation) and the remaining pages (integrations, settings, issues, landing, auth and error pages) ([ADR 0016](decisions/0016-frontend-data-fetching.md)); install-step egress restriction and disk quotas for the sandbox; per-stage token budgets, a baseline check run, read-only tool calling ([ADR 0017](decisions/0017-bounded-read-only-tool-calling.md)), and more evaluation metrics; a recorded release gate |
 
 ## 5. Core user journey
 
@@ -120,9 +121,9 @@ IDs are stable so tests, issues, and the roadmap can reference them. "Built" mea
 | FR-13 | PR status (draft, open, merged, closed) follows GitHub through webhooks and reconciliation, ignoring stale deliveries | Built |
 | FR-14 | Every model call is recorded with tokens and estimated cost; a per-task token budget stops spending | Built |
 | FR-15 | The dashboard shows the review queue, active work, task history with time per stage, diffs per patch version, check output, and usage | Built |
-| FR-16 | Every API error uses one envelope with a request id; abusive request rates get `429` with `Retry-After` | Planned, Day 1 ([ADR 0019](decisions/0019-api-error-format-and-rate-limiting.md)) |
-| FR-17 | The API publishes an OpenAPI document generated from the shared Zod contracts; lists support sorting and pagination | Planned, Day 2 |
-| FR-18 | Users can view their installations, audit log entries for repositories they can access, and their settings | Planned, Day 2 |
+| FR-16 | Every API error uses one envelope with a request id; abusive request rates get `429` with `Retry-After` | Built, Day 1 ([ADR 0019](decisions/0019-api-error-format-and-rate-limiting.md)) |
+| FR-17 | The API publishes an OpenAPI document generated from the shared Zod contracts; lists support sorting and pagination | Built, Day 2: served at `/api/openapi.json` ([ADR 0021](decisions/0021-issue-import-and-user-settings-scope.md)) |
+| FR-18 | Users can view their installations, audit log entries they performed or that concern repositories they administer, and their settings | Built, Day 2 (API; the pages are FR-19) |
 | FR-19 | The dashboard has a stored light/dark preference, toasts, skeletons, client-side form validation, mobile navigation, and integrations, settings, issues, landing, and auth/error pages | Planned, Days 3–4 ([ADR 0016](decisions/0016-frontend-data-fetching.md)) |
 | FR-20 | Each stage has its own token budget; checks run once on the unpatched commit so pre-existing failures are not blamed on the patch | Planned, Day 3 |
 | FR-21 | The model can call a bounded set of read-only tools over the indexed commit | Planned, Day 5 ([ADR 0017](decisions/0017-bounded-read-only-tool-calling.md)) |
@@ -179,7 +180,7 @@ The committed baseline (qwen2.5-coder 1.5B on Ollama) succeeded on 4 of 10 cases
 | --- | --- | --- | --- |
 | 1 | Which hosted model and settings become the recommended default after the Day 6 evaluation? | The committed results cover only a 1.5B local model | AI agent, Orchestrator |
 | 2 | Is a registry allowlist or a caching proxy the right control for the install step's network? | The install step is the only sandbox step with egress (Day 4) | Sandbox & DevOps agent |
-| 3 | What does "user settings" hold in v1? There is no settings table today. | Day 2 asks for a settings read endpoint; a new table is a schema change needing Architect review | Backend agent, Architect |
+| 3 | ~~What does "user settings" hold in v1?~~ **Resolved:** the theme only (`SYSTEM`, `LIGHT`, `DARK`) in a `user_settings` table, and no setting may weaken a human gate ([ADR 0021](decisions/0021-issue-import-and-user-settings-scope.md)) | Settings could otherwise switch off plan approval or PR review | Closed on Day 2 |
 | 4 | Should agent-opened PR outcomes (merged vs closed) feed back into evaluation automatically? | Needed for the human-acceptance metric | AI agent |
 | 5 | When does the project move the sandbox to a hardened runtime or a separate daemon? | The accepted kernel-isolation risk blocks any wider audience | Orchestrator, Sandbox & DevOps agent |
 | 6 | Where do full check logs go? `test_results.log_object_key` exists but no object storage is configured. | Only bounded summaries are kept today | Sandbox & DevOps agent |
