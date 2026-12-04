@@ -1,4 +1,4 @@
-import type { RepositoryChecksResponse, RepositorySummary } from "@codepilot/contracts";
+import type { RepositoryChecksResponse, RepositoryPage } from "@codepilot/contracts";
 import { CHECK_KINDS, MIN_PERMISSION_TO_CONFIGURE_CHECKS } from "@codepilot/contracts";
 import Alert from "antd/es/alert";
 import Card from "antd/es/card";
@@ -13,13 +13,13 @@ export default async function RepositoryChecksPage({ params }: { params: Promise
   const { id } = await params;
   const [checks, repos] = await Promise.all([
     apiGet<RepositoryChecksResponse>(`/repositories/${encodeURIComponent(id)}/checks`),
-    apiGet<RepositorySummary[]>("/repositories"),
+    apiGet<RepositoryPage>("/repositories?limit=100"),
   ]);
   if (!checks.ok && checks.status === 401) redirect(`/api/auth/github/login?returnTo=/repositories/${encodeURIComponent(id)}/checks`);
   if (!checks.ok && (checks.status === 404 || checks.status === 400)) notFound();
   if (!checks.ok) return <Alert type="error" showIcon title="Could not load the checks." />;
 
-  const repository = repos.ok ? repos.data.find((r) => r.id === id) : undefined;
+  const repository = repos.ok ? repos.data.items.find((r) => r.id === id) : undefined;
   const { configured, suggested, canEdit, updatedBy, updatedAt } = checks.data;
 
   return (

@@ -1,4 +1,4 @@
-import type { IssueSummary, RepositorySummary } from "@codepilot/contracts";
+import type { IssuePage, RepositoryPage } from "@codepilot/contracts";
 import { MIN_PERMISSION_TO_ENABLE, hasPermission } from "@codepilot/contracts";
 import Card from "antd/es/card";
 import Link from "next/link";
@@ -11,14 +11,14 @@ export const dynamic = "force-dynamic";
 
 export default async function NewTaskPage({ searchParams }: { searchParams: Promise<{ repositoryId?: string }> }) {
   const { repositoryId } = await searchParams;
-  const repos = await apiGet<RepositorySummary[]>("/repositories");
+  const repos = await apiGet<RepositoryPage>("/repositories?limit=100");
   if (!repos.ok && repos.status === 401) redirect("/api/auth/github/login?returnTo=/tasks/new");
 
   const eligible = repos.ok
-    ? repos.data.filter((r) => r.enabled && r.installationStatus === "ACTIVE" && hasPermission(r.permission, MIN_PERMISSION_TO_ENABLE))
+    ? repos.data.items.filter((r) => r.enabled && r.installationStatus === "ACTIVE" && hasPermission(r.permission, MIN_PERMISSION_TO_ENABLE))
     : [];
   const selected = eligible.find((r) => r.id === repositoryId) ?? eligible[0];
-  const issues = selected ? await apiGet<IssueSummary[]>(`/repositories/${selected.id}/issues`) : null;
+  const issues = selected ? await apiGet<IssuePage>(`/repositories/${selected.id}/issues?limit=100`) : null;
 
   return (
     <>
@@ -32,7 +32,7 @@ export default async function NewTaskPage({ searchParams }: { searchParams: Prom
           </p>
         </Card>
       ) : (
-        <NewTaskForm repositories={eligible.map((r) => ({ id: r.id, fullName: r.fullName }))} selectedId={selected!.id} issues={issues?.ok ? issues.data : []} />
+        <NewTaskForm repositories={eligible.map((r) => ({ id: r.id, fullName: r.fullName }))} selectedId={selected!.id} issues={issues?.ok ? issues.data.items : []} />
       )}
     </>
   );

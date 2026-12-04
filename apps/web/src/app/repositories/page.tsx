@@ -1,4 +1,4 @@
-import type { RepositorySummary } from "@codepilot/contracts";
+import type { RepositoryPage } from "@codepilot/contracts";
 import { MIN_PERMISSION_TO_ENABLE, hasPermission } from "@codepilot/contracts";
 import Alert from "antd/es/alert";
 import Tag from "antd/es/tag";
@@ -14,7 +14,7 @@ import { RepositoryToggle } from "./repository-toggle";
 export const dynamic = "force-dynamic";
 
 export default async function RepositoriesPage() {
-  const repos = await apiGet<RepositorySummary[]>("/repositories");
+  const repos = await apiGet<RepositoryPage>("/repositories?limit=100");
   if (!repos.ok && repos.status === 401) redirect("/api/auth/github/login?returnTo=/repositories");
 
   return (
@@ -32,7 +32,7 @@ export default async function RepositoriesPage() {
 
       {!repos.ok ? (
         <Alert type="error" showIcon title="Could not load repositories." />
-      ) : repos.data.length === 0 ? (
+      ) : repos.data.items.length === 0 ? (
         <EmptyState description="No repositories yet. Install the GitHub App on at least one repository to get started." />
       ) : (
         <DataTable
@@ -41,7 +41,7 @@ export default async function RepositoriesPage() {
             { title: "Your access", key: "access" },
             { title: "Agent", key: "agent" },
           ]}
-          rows={repos.data.map((repo) => {
+          rows={repos.data.items.map((repo) => {
             const canChange = hasPermission(repo.permission, MIN_PERMISSION_TO_ENABLE) && repo.installationStatus === "ACTIVE";
             return {
               key: repo.id,
