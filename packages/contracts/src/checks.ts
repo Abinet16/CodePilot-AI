@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { IsoDateTimeSchema } from "./pagination";
 import type { RepositoryPermission } from "./repositories";
 
 /**
@@ -38,43 +39,51 @@ export type RepositoryChecks = z.infer<typeof RepositoryChecksSchema>;
 /** Configuring what runs in the sandbox is a maintainer decision. */
 export const MIN_PERMISSION_TO_CONFIGURE_CHECKS: RepositoryPermission = "MAINTAIN";
 
-export interface RepositoryChecksResponse {
+export const RepositoryChecksResponseSchema = z.object({
   /** Null until a maintainer saves a configuration; tasks fail at RUNNING_CHECKS without one. */
-  configured: RepositoryChecks | null;
+  configured: RepositoryChecksSchema.nullable(),
   /** Detected from the latest indexed commit's package.json scripts. Never used until saved. */
-  suggested: RepositoryChecks | null;
-  updatedBy: string | null;
-  updatedAt: string | null;
-  canEdit: boolean;
-}
+  suggested: RepositoryChecksSchema.nullable(),
+  updatedBy: z.string().nullable(),
+  updatedAt: IsoDateTimeSchema.nullable(),
+  canEdit: z.boolean(),
+});
+
+export type RepositoryChecksResponse = z.infer<typeof RepositoryChecksResponseSchema>;
 
 /** Mirrors TestRunStatus in the Prisma schema. */
 export const TEST_RUN_STATUSES = ["QUEUED", "RUNNING", "PASSED", "FAILED", "ERRORED", "TIMED_OUT"] as const;
 export type TestRunStatus = (typeof TEST_RUN_STATUSES)[number];
 
-export interface CheckResultSummary {
-  profileId: string;
-  kind: CheckKind | "install";
-  /** The command as run, for display. */
-  command: string;
-  status: TestRunStatus;
-  /** Null when the command was killed (timeout, memory limit) or never started. */
-  exitCode: number | null;
-  durationMs: number;
-  /** Bounded, ANSI-stripped, secret-masked output. Untrusted text: render as text only. */
-  output: string;
-  outputTruncated: boolean;
-}
+export const TestRunStatusSchema = z.enum(TEST_RUN_STATUSES);
 
-export interface TestRunSummary {
-  id: string;
+export const CheckResultSummarySchema = z.object({
+  profileId: z.string(),
+  kind: z.enum([...CHECK_KINDS, "install"]),
+  /** The command as run, for display. */
+  command: z.string(),
+  status: TestRunStatusSchema,
+  /** Null when the command was killed (timeout, memory limit) or never started. */
+  exitCode: z.number().int().nullable(),
+  durationMs: z.number().int().nonnegative(),
+  /** Bounded, ANSI-stripped, secret-masked output. Untrusted text: render as text only. */
+  output: z.string(),
+  outputTruncated: z.boolean(),
+});
+
+export type CheckResultSummary = z.infer<typeof CheckResultSummarySchema>;
+
+export const TestRunSummarySchema = z.object({
+  id: z.uuid(),
   /** The patch version these checks verified. */
-  patchVersion: number | null;
-  status: TestRunStatus;
-  runnerImage: string;
+  patchVersion: z.number().int().positive().nullable(),
+  status: TestRunStatusSchema,
+  runnerImage: z.string(),
   /** Why the run could not complete, when status is ERRORED or TIMED_OUT. */
-  error: string | null;
-  results: CheckResultSummary[];
-  startedAt: string | null;
-  completedAt: string | null;
-}
+  error: z.string().nullable(),
+  results: z.array(CheckResultSummarySchema),
+  startedAt: IsoDateTimeSchema.nullable(),
+  completedAt: IsoDateTimeSchema.nullable(),
+});
+
+export type TestRunSummary = z.infer<typeof TestRunSummarySchema>;

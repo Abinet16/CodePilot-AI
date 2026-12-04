@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { IsoDateTimeSchema } from "./pagination";
 
 /**
  * Structured plan the model must produce before any code changes.
@@ -56,14 +57,18 @@ export const RequestPlanChangesRequestSchema = z
   .strict();
 export type RequestPlanChangesRequest = z.infer<typeof RequestPlanChangesRequestSchema>;
 
-export interface PlanSummary {
-  version: number;
-  status: PlanStatus;
+export const PlanStatusSchema = z.enum(PLAN_STATUSES);
+
+export const PlanSummarySchema = z.object({
+  version: z.number().int().positive(),
+  status: PlanStatusSchema,
   /** Null when the stored plan no longer passes validation; it is withheld rather than shown. */
-  plan: ImplementationPlan | null;
-  model: string;
-  feedback: string | null;
-  reviewedBy: string | null;
-  reviewedAt: string | null;
-  createdAt: string;
-}
+  plan: ImplementationPlanSchema.nullable(),
+  model: z.string(),
+  feedback: z.string().nullable(),
+  reviewedBy: z.string().nullable(),
+  reviewedAt: IsoDateTimeSchema.nullable(),
+  createdAt: IsoDateTimeSchema,
+});
+
+export type PlanSummary = z.infer<typeof PlanSummarySchema>;

@@ -18,12 +18,13 @@ describe("task status groups", () => {
 
 describe("ListTasksQuerySchema", () => {
   it("defaults the page size and coerces numbers from the query string", () => {
-    expect(ListTasksQuerySchema.parse({})).toEqual({ limit: 25 });
-    expect(ListTasksQuerySchema.parse({ group: "review", limit: "10" })).toEqual({ group: "review", limit: 10 });
+    expect(ListTasksQuerySchema.parse({})).toEqual({ sort: "createdAt", order: "desc", limit: 25 });
+    expect(ListTasksQuerySchema.parse({ group: "review", limit: "10" })).toEqual({ group: "review", sort: "createdAt", order: "desc", limit: 10 });
+    expect(ListTasksQuerySchema.parse({ sort: "updatedAt", order: "asc" })).toMatchObject({ sort: "updatedAt", order: "asc" });
   });
 
   it("rejects unknown groups, oversized pages, odd cursors, and unknown parameters", () => {
-    for (const query of [{ group: "everything" }, { limit: "500" }, { cursor: "../x" }, { status: "FAILED" }]) {
+    for (const query of [{ group: "everything" }, { limit: "500" }, { cursor: "../x" }, { status: "FAILED" }, { sort: "title" }, { order: "up" }]) {
       expect(ListTasksQuerySchema.safeParse(query).success).toBe(false);
     }
   });
