@@ -6,6 +6,23 @@ All notable changes to CodePilot AI. The format follows [Keep a Changelog](https
 
 Nothing here is released yet. Tagging `v1.0.0` (which builds and publishes the images, see [docs/deployment.md](docs/deployment.md#releases)) is a maintainer decision.
 
+### API completeness, image scanning, and metrics (hardening day 2)
+
+- Every API response is defined as a Zod schema in `@codepilot/contracts`. The API serves an OpenAPI 3.1 document generated from those schemas at `GET /api/openapi.json` (public, no data), committed as `docs/api/openapi.json` and regenerated with `pnpm --filter @codepilot/api openapi`; tests fail when the document drifts from the code or the served routes. ([ADR 0021](docs/decisions/0021-issue-import-and-user-settings-scope.md))
+- Sorting and cursor pagination on `/tasks`, `/repositories`, `/repositories/:id/issues`, and `/audit-logs`: allowlisted `sort` and `order`, opaque cursors bound to the sort, a unique tie-breaker, and visibility applied before paging. **Breaking:** `/repositories` and `/repositories/:id/issues` now answer `{ items, nextCursor }` instead of an array.
+- Enabling a repository imports its open issues from GitHub in the background, tracked on the repository row (`issueSync`): compare-and-set claims, retries after 1, 4, 16, and 64 minutes or GitHub's requested wait, up to 5 attempts, a periodic sweep (`ISSUE_SYNC_SWEEP_SECONDS`), and at most `ISSUE_SYNC_MAX_ISSUES` issues. `POST /repositories/:id/issues/sync` (WRITE+) retries by hand. The import and the `issues` webhook share one upsert in which GitHub's newer `updated_at` wins.
+- New endpoints: `GET /installations`, `GET /audit-logs` (your own entries and entries about repositories you administer, redacted), `GET` and `PATCH /me/settings` (theme only; no setting can weaken a human gate), and `GET /tasks/:id/runs`. The dashboard adds recent pull requests and recent activity. The authorization matrix covers all 7 new routes.
+- Migration `20261204000000_api_completeness`: `user_settings`, the issue import columns on `repositories`, `issues.github_updated_at`, `github_installations.account_type`, `agent_tasks.last_event_at` (kept current by database triggers), `audit_logs.repository_id` (backfilled), and six list indexes. ([data model](docs/architecture/data-model.md#api-completeness-migration-20261204000000_api_completeness))
+- CI builds and scans all four images (api, worker, web, sandbox) with a pinned, checksum-verified Trivy and fails on fixable HIGH/CRITICAL findings; accepted exceptions carry a reason and an expiry date in `.trivyignore.yaml`. The release workflow runs the same scan before pushing and now also publishes the sandbox image.
+- A CI smoke test brings up the Compose stack from the built images and probes it, including how `TRUST_PROXY` treats `X-Forwarded-For`; `deploy/.env.example` and [docs/deployment.md](docs/deployment.md#client-ips-behind-proxies) explain when to set it.
+- Worker OpenTelemetry metrics (queue depth, task outcomes, stage and sandbox durations, model tokens) with bounded attributes, and an optional collector and Prometheus overlay (`deploy/compose.monitoring.yml`) with tested alert rules. ([ADR 0020](docs/decisions/0020-worker-metrics.md))
+
+### Error envelope and rate limiting (hardening day 1)
+
+- Every non-2xx API response uses one `ApiError` envelope (`statusCode`, `error`, `message`, optional `issues`, `requestId`); unexpected errors become a generic `500` and are logged in full under the request id. ([ADR 0019](docs/decisions/0019-api-error-format-and-rate-limiting.md))
+- Redis-backed rate limits shared by all API replicas: per user when signed in, otherwise per IP; stricter on sign-in, task creation, plan review, and PR requests; a separate webhook limit; `429` with `Retry-After`; health checks exempt; fails open if Redis is down. `X-Forwarded-For` is trusted only as far as `TRUST_PROXY` says.
+- Architecture documentation for the hardening plan: [PRD](docs/PRD.md), [roadmap](docs/DEVELOPMENT-ROADMAP.md), module and deployment-topology diagrams, index pages, and ADRs [0016](docs/decisions/0016-frontend-data-fetching.md)–[0019](docs/decisions/0019-api-error-format-and-rate-limiting.md).
+
 ### Deployment and release readiness
 
 - Production images for the API, worker, and web dashboard from one multi-stage Dockerfile (`infra/docker/Dockerfile`): lockfile-only installs, production dependencies only, Prisma client generated in the image, non-root user, `tini` as init, and built-in `HEALTHCHECK`s.
