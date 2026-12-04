@@ -110,7 +110,7 @@ describe("auth, repository access, and webhooks (PostgreSQL)", () => {
       const me = await agent.get("/api/auth/me").expect(200);
       expect(me.body.githubLogin).toBe(`alice-${base}`);
 
-      const repos = (await agent.get("/api/repositories").expect(200)).body as RepositorySummary[];
+      const repos = (await agent.get("/api/repositories").expect(200)).body.items as RepositorySummary[];
       expect(byName(repos, `shared-${base}`)?.permission).toBe("ADMIN");
       expect(byName(repos, `private-${base}`)?.permission).toBe("WRITE");
       expect(repos.every((r) => !r.enabled)).toBe(true);
@@ -131,7 +131,7 @@ describe("auth, repository access, and webhooks (PostgreSQL)", () => {
 
     it("never shows or lets a user change a repository they cannot access on GitHub", async () => {
       const { agent } = await login("bob-code");
-      const repos = (await agent.get("/api/repositories").expect(200)).body as RepositorySummary[];
+      const repos = (await agent.get("/api/repositories").expect(200)).body.items as RepositorySummary[];
       expect(repos.map((r) => r.name)).toContain(`shared-${base}`);
       expect(repos.map((r) => r.name)).not.toContain(`private-${base}`);
 
@@ -161,7 +161,7 @@ describe("auth, repository access, and webhooks (PostgreSQL)", () => {
       alice.installations[0]!.repositories = original.filter((r) => r.id !== ids.aliceOnly);
       try {
         const { agent } = await login("alice-code");
-        const repos = (await agent.get("/api/repositories").expect(200)).body as RepositorySummary[];
+        const repos = (await agent.get("/api/repositories").expect(200)).body.items as RepositorySummary[];
         expect(byName(repos, `private-${base}`)).toBeUndefined();
         const target = await prisma.repository.findUniqueOrThrow({ where: { githubRepoId: BigInt(ids.aliceOnly) } });
         await agent.patch(`/api/repositories/${target.id}`).send({ enabled: false }).expect(404);
@@ -311,7 +311,7 @@ describe("auth, repository access, and webhooks (PostgreSQL)", () => {
       expect(after.enabled).toBe(false);
       expect(after.removedAt).not.toBeNull();
       expect(await prisma.repositoryAccess.count({ where: { repositoryId: target.id } })).toBe(0);
-      const repos = (await agent.get("/api/repositories").expect(200)).body as RepositorySummary[];
+      const repos = (await agent.get("/api/repositories").expect(200)).body.items as RepositorySummary[];
       expect(byName(repos, `private-${base}`)).toBeUndefined();
     });
 
