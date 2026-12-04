@@ -1,5 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { RepositoryPermission } from "@codepilot/contracts";
+import type { GithubAccountType } from "@prisma/client";
 import { AuditService } from "../audit/audit.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { GITHUB_API, GitHubApi, GitHubInstallation, GitHubRepository } from "./github.client";
@@ -12,6 +13,20 @@ export function permissionFrom(permissions: GitHubRepository["permissions"]): Re
   if (permissions.triage) return "TRIAGE";
   if (permissions.pull) return "READ";
   return null;
+}
+
+/** GitHub's account.type ("User", "Organization", "Enterprise") as stored; null for anything else. */
+export function accountTypeFrom(type: string | undefined | null): GithubAccountType | null {
+  switch (type) {
+    case "User":
+      return "USER";
+    case "Organization":
+      return "ORGANIZATION";
+    case "Enterprise":
+      return "ENTERPRISE";
+    default:
+      return null;
+  }
 }
 
 export interface SyncResult {
@@ -50,10 +65,11 @@ export class InstallationSyncService {
         for (const { installation, repositories } of grants) {
           const status = installation.suspended_at ? "SUSPENDED" : "ACTIVE";
           const accountLogin = installation.account?.login ?? "unknown";
+          const accountType = accountTypeFrom(installation.account?.type);
           const row = await tx.githubInstallation.upsert({
             where: { installationId: BigInt(installation.id) },
-            create: { installationId: BigInt(installation.id), accountLogin, status },
-            update: { accountLogin, status },
+            create: { installationId: BigInt(installation.id), accountLogin, accountType, status },
+            update: { accountLogin, status, ...(accountType ? { accountType } : {}) },
           });
 
           for (const repo of repositories) {

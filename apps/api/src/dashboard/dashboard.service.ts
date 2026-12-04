@@ -1,10 +1,12 @@
 import { Injectable } from "@nestjs/common";
-import type { DashboardResponse, PullRequestStatus, UsageReport, UsageTotalsByKey } from "@codepilot/contracts";
-import { PULL_REQUEST_STATUSES, TASK_STATUS_GROUPS } from "@codepilot/contracts";
+import type { ActivityEntry, DashboardResponse, PullRequestStatus, RecentPullRequest, UsageReport, UsageTotalsByKey } from "@codepilot/contracts";
+import { DASHBOARD_LIMITS, PULL_REQUEST_STATUSES, TASK_STATUS_GROUPS } from "@codepilot/contracts";
+import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { TaskLister, visibleTasks } from "../tasks/task-lister";
+import { TaskLister, taskTitle, visibleTasks } from "../tasks/task-lister";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const taskTitleInclude = { issue: { select: { githubIssueNumber: true, title: true } } } satisfies Prisma.AgentTaskInclude;
 /** A usage report reads at most this many rows; a window that large is far beyond one person's use. */
 const MAX_USAGE_ROWS = 50_000;
 
@@ -29,11 +31,13 @@ export class DashboardService {
 
   async overview(userId: string, now = new Date()): Promise<DashboardResponse> {
     const usageDays = 30;
-    const [counts, needsReview, recent, prs, visible, enabled, usage] = await Promise.all([
+    const [counts, needsReview, recent, prs, recentPullRequests, recentActivity, visible, enabled, usage] = await Promise.all([
       this.lister.counts(userId),
-      this.lister.items(userId, { status: { in: [...TASK_STATUS_GROUPS.review] } }, { createdAt: "asc" }, 10),
-      this.lister.items(userId, {}, { createdAt: "desc" }, 10),
+      this.lister.items(userId, { status: { in: [...TASK_STATUS_GROUPS.review] } }, { createdAt: "asc" }, DASHBOARD_LIMITS.needsReview),
+      this.lister.items(userId, {}, { createdAt: "desc" }, DASHBOARD_LIMITS.recent),
       this.prisma.pullRequest.groupBy({ by: ["status"], where: { task: visibleTasks(userId) }, _count: { _all: true } }),
+      this.recentPullRequests(userId),
+      this.recentActivity(userId),
       this.prisma.repositoryAccess.count({ where: { userId, repository: { removedAt: null } } }),
       this.prisma.repositoryAccess.count({ where: { userId, repository: { removedAt: null, enabled: true } } }),
       this.prisma.usageRecord.aggregate({
@@ -50,6 +54,8 @@ export class DashboardService {
       needsReview,
       recent,
       pullRequests,
+      recentPullRequests,
+      recentActivity,
       repositories: { visible, enabled },
       usage: {
         days: usageDays,
@@ -58,6 +64,44 @@ export class DashboardService {
         estimatedCostUsd: dollars(Number(usage._sum.estimatedCost ?? 0)),
       },
     };
+  }
+
+  /** The newest pull requests on tasks the user can see, in one query. */
+  private async recentPullRequests(userId: string): Promise<RecentPullRequest[]> {
+    const rows = await this.prisma.pullRequest.findMany({
+      where: { task: visibleTasks(userId) },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: DASHBOARD_LIMITS.recentPullRequests,
+      include: { repository: true, task: { include: taskTitleInclude } },
+    });
+    return rows.map((pr) => ({
+      number: pr.githubPrNumber,
+      title: taskTitle(pr.task),
+      url: pr.githubPrUrl,
+      status: pr.status,
+      repository: { id: pr.repositoryId, fullName: `${pr.repository.owner}/${pr.repository.name}` },
+      taskId: pr.taskId,
+      updatedAt: (pr.githubUpdatedAt ?? pr.createdAt).toISOString(),
+    }));
+  }
+
+  /** The newest task events on tasks the user can see, in one query. Event payloads are left out. */
+  private async recentActivity(userId: string): Promise<ActivityEntry[]> {
+    const rows = await this.prisma.taskEvent.findMany({
+      where: { task: visibleTasks(userId) },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: DASHBOARD_LIMITS.recentActivity,
+      include: { task: { include: { ...taskTitleInclude, repository: true } } },
+    });
+    return rows.map((event) => ({
+      id: event.id,
+      eventType: event.eventType,
+      fromStatus: event.fromStatus,
+      toStatus: event.toStatus,
+      task: { id: event.taskId, title: taskTitle(event.task) },
+      repository: { id: event.task.repositoryId, fullName: `${event.task.repository.owner}/${event.task.repository.name}` },
+      createdAt: event.createdAt.toISOString(),
+    }));
   }
 
   /** The user's own model usage, by day, model, provider, and repository. */

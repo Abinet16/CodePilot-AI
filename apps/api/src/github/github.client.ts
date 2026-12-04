@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { ServiceUnavailableException } from "@nestjs/common";
-import { GITHUB_API_BASE, GitHubApiError, GitHubAppClient, GitHubRepository, githubHeaders, nextLink } from "@codepilot/github";
+import { GITHUB_API_BASE, GitHubApiError, GitHubAppClient, GitHubRepository, OpenIssueListing, githubHeaders, nextLink, rateLimitRetryAfter } from "@codepilot/github";
 import type { GitHubAppSettings } from "../config";
 
 export { GitHubApiError, nextLink };
+export type { GitHubIssue, OpenIssueListing } from "@codepilot/github";
 export type { GitHubRepository };
 
 export interface GitHubUser {
@@ -16,7 +17,8 @@ export interface GitHubUser {
 
 export interface GitHubInstallation {
   id: number;
-  account: { login: string } | null;
+  /** `type` is "User", "Organization", or "Enterprise". */
+  account: { login: string; type?: string } | null;
   suspended_at: string | null;
 }
 
@@ -30,6 +32,8 @@ export interface GitHubApi {
   /** Repositories in an installation that this user can access, with their permissions. */
   listUserInstallationRepositories(userToken: string, installationId: number): Promise<GitHubRepository[]>;
   getInstallationToken(installationId: bigint): Promise<string>;
+  /** Open issues (not pull requests) of a repository, as the installation, up to `maxIssues`. */
+  listOpenIssues(installationId: bigint, owner: string, name: string, maxIssues: number): Promise<OpenIssueListing>;
 }
 
 export const GITHUB_API = Symbol("GITHUB_API");
@@ -78,9 +82,13 @@ export class GitHubHttpClient implements GitHubApi {
     return this.app.getInstallationToken(installationId);
   }
 
+  listOpenIssues(installationId: bigint, owner: string, name: string, maxIssues: number): Promise<OpenIssueListing> {
+    return this.app.listOpenIssues(installationId, owner, name, maxIssues);
+  }
+
   private async request<T>(path: string, token: string): Promise<T> {
     const res = await this.fetchFn(`${GITHUB_API_BASE}${path}`, { headers: githubHeaders(token) });
-    if (!res.ok) throw new GitHubApiError(res.status, `GET ${path}`);
+    if (!res.ok) throw new GitHubApiError(res.status, `GET ${path}`, rateLimitRetryAfter(res));
     return (await res.json()) as T;
   }
 
@@ -90,7 +98,7 @@ export class GitHubHttpClient implements GitHubApi {
     let url: string | null = `${GITHUB_API_BASE}${path}?per_page=100`;
     for (let page = 0; url && page < MAX_PAGES; page++) {
       const res: Response = await this.fetchFn(url, { headers: githubHeaders(token) });
-      if (!res.ok) throw new GitHubApiError(res.status, `GET ${path}`);
+      if (!res.ok) throw new GitHubApiError(res.status, `GET ${path}`, rateLimitRetryAfter(res));
       const body = (await res.json()) as Record<string, T[]>;
       items.push(...(body[key] ?? []));
       url = nextLink(res.headers.get("link"));
@@ -117,6 +125,9 @@ export class UnconfiguredGitHubApi implements GitHubApi {
     this.fail();
   }
   getInstallationToken(): Promise<string> {
+    this.fail();
+  }
+  listOpenIssues(): Promise<OpenIssueListing> {
     this.fail();
   }
 }

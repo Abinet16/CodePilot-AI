@@ -1,16 +1,22 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Put, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, UseGuards } from "@nestjs/common";
 import {
-  IssueSummary,
+  IssuePage,
+  ListIssuesQuery,
+  ListIssuesQuerySchema,
+  ListRepositoriesQuery,
+  ListRepositoriesQuerySchema,
   RepositoryChecks,
   RepositoryChecksResponse,
   RepositoryChecksSchema,
   RepositoryDetail,
+  RepositoryPage,
   RepositorySummary,
   UpdateRepositoryRequest,
   UpdateRepositoryRequestSchema,
 } from "@codepilot/contracts";
 import { AuthUser, CurrentUser, SessionGuard } from "../auth/session.guard";
 import { ZodBodyPipe } from "../common/zod-body.pipe";
+import { RateLimit } from "../rate-limit/rate-limit.decorator";
 import { RepositoriesService } from "./repositories.service";
 
 @Controller("repositories")
@@ -19,8 +25,8 @@ export class RepositoriesController {
   constructor(private readonly repositories: RepositoriesService) {}
 
   @Get()
-  list(@CurrentUser() user: AuthUser): Promise<RepositorySummary[]> {
-    return this.repositories.listForUser(user.id);
+  list(@CurrentUser() user: AuthUser, @Query(new ZodBodyPipe(ListRepositoriesQuerySchema, "query")) query: ListRepositoriesQuery): Promise<RepositoryPage> {
+    return this.repositories.listForUser(user.id, query);
   }
 
   @Get(":id")
@@ -29,8 +35,20 @@ export class RepositoriesController {
   }
 
   @Get(":id/issues")
-  issues(@CurrentUser() user: AuthUser, @Param("id", new ParseUUIDPipe()) id: string): Promise<IssueSummary[]> {
-    return this.repositories.listOpenIssues(user.id, id);
+  issues(
+    @CurrentUser() user: AuthUser,
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Query(new ZodBodyPipe(ListIssuesQuerySchema, "query")) query: ListIssuesQuery,
+  ): Promise<IssuePage> {
+    return this.repositories.listOpenIssues(user.id, id, query);
+  }
+
+  /** Starts a background re-import of the repository's open issues from GitHub. */
+  @Post(":id/issues/sync")
+  @RateLimit("task-actions")
+  @HttpCode(202)
+  syncIssues(@CurrentUser() user: AuthUser, @Param("id", new ParseUUIDPipe()) id: string): Promise<RepositorySummary> {
+    return this.repositories.requestIssueSync(user.id, id);
   }
 
   @Get(":id/checks")

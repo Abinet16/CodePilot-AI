@@ -7,6 +7,8 @@ export interface AuditEntry {
   action: string;
   userId?: string | null;
   taskId?: string | null;
+  /** The repository the entry is about; lets that repository's admins read it. */
+  repositoryId?: string | null;
   metadata?: Record<string, unknown>;
 }
 
@@ -23,6 +25,7 @@ export class AuditService {
         action: entry.action,
         userId: entry.userId ?? null,
         taskId: entry.taskId ?? null,
+        repositoryId: entry.repositoryId ?? null,
         metadata: redact(entry.metadata ?? {}) as Prisma.InputJsonObject,
       },
     });
