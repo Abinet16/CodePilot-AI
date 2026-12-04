@@ -1,0 +1,65 @@
+# Example OpenTelemetry Collector (contrib distribution) configuration for CodePilot AI.
+# Used by deploy/compose.monitoring.yml; adapt the exporters to your backend.
+#
+#   OTLP/HTTP in (:4318)  <- api and worker (OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318)
+#   metrics               -> Prometheus exporter (:8889, scraped by Prometheus)
+#   traces                -> debug exporter (counts in the collector's log), and
+#                            spanmetrics -> request rate, errors, and latency per span name,
+#                            which is where the API's 5xx rate comes from
+#
+# Metric names, attributes, and cardinality rules: docs/decisions/0020-worker-metrics.md.
+# Validate with:
+#   docker run --rm -v "$PWD/infra/monitoring:/cfg:ro" otel/opentelemetry-collector-contrib:0.165.0 \
+#     validate --config /cfg/otel-collector.yaml
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # Refuses data before the container's memory limit is reached, instead of being OOM-killed.
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 200
+    spike_limit_mib: 50
+  batch: {}
+
+connectors:
+  # Request rate, error rate, and latency from spans: the API emits one server span per
+  # request with http.route and http.response.status_code (5xx marks the span as error).
+  # Only bounded attributes are used as dimensions: span names are route templates or
+  # fixed names (stage <STATUS>, gen_ai.generate, git <command>), never ids or paths.
+  spanmetrics:
+    histogram:
+      explicit:
+        buckets: [5ms, 10ms, 25ms, 50ms, 100ms, 250ms, 500ms, 1s, 2.5s, 5s, 10s, 30s, 60s]
+    dimensions:
+      - name: http.route
+      - name: http.response.status_code
+    metrics_flush_interval: 15s
+
+exporters:
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    # Series of a service that stops reporting disappear after this, which is what the
+    # "worker down" alert detects.
+    metric_expiration: 5m
+  # Replace with your trace backend (otlphttp to Tempo, Jaeger, Honeycomb, ...).
+  debug:
+    verbosity: basic
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [debug, spanmetrics]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [prometheus]
+    metrics/spanmetrics:
+      receivers: [spanmetrics]
+      exporters: [prometheus]

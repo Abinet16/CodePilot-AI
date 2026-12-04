@@ -51,7 +51,8 @@ flowchart TB
   worker -- "HTTPS: git fetch/push to github.com, api.github.com" --> gh
   worker -- HTTPS --> llm["Model provider: api.anthropic.com, generativelanguage.googleapis.com, or OLLAMA_BASE_URL"]
   install -- "package registries (no allowlist today)" --> internet((Internet))
-  api -. "optional OTLP/HTTP" .-> otel[Trace collector]
+  api -. "optional OTLP/HTTP: traces, metrics" .-> otel["OpenTelemetry Collector (optional overlay, or your backend)"]
+  otel -. "scraped" .- prom["Prometheus + alert rules (optional overlay)"]
   worker -. "optional OTLP/HTTP" .-> otel
 ```
 
@@ -63,7 +64,9 @@ flowchart TB
 | `api` | `codepilot/api` | 4000 | `127.0.0.1:${API_PORT_HOST:-4000}` | `deploy/secrets` → `/run/secrets/codepilot` (read-only) |
 | `worker` | `codepilot/worker` | 4001 on loopback (health only) | no | `deploy/secrets` (read-only), `WORKSPACE_HOST_DIR` at the same path, the Docker socket |
 | `web` | `codepilot/web` | 3000 | `${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-3000}` | none |
-| sandbox container | `codepilot/sandbox-node:22` (`SANDBOX_IMAGE`) | nothing | no | the task checkout at `/workspace`, a per-verification cache at `/cache`; size-limited `/tmp` tmpfs |
+| sandbox container | `codepilot/sandbox-node:22` (`SANDBOX_IMAGE`), or the released `ghcr.io/<owner>/codepilot/sandbox-node` | nothing | no | the task checkout at `/workspace`, a per-verification cache at `/cache`; size-limited `/tmp` tmpfs |
+| `otel-collector` (monitoring overlay only) | `otel/opentelemetry-collector-contrib` | 4318 (OTLP/HTTP), 8889 (Prometheus exporter) | no | `infra/monitoring/otel-collector.yaml` (read-only) |
+| `prometheus` (monitoring overlay only) | `prom/prometheus` | 9090 | `127.0.0.1:${PROMETHEUS_PORT:-9090}` | `infra/monitoring/prometheus.yml` and `alerts.yml` (read-only), volume `promdata` |
 
 Facts worth knowing:
 
@@ -71,6 +74,8 @@ Facts worth knowing:
 - **Sandbox containers are not Compose services.** The worker starts them on the host daemon with `docker run`, so they are outside the Compose network. Checks run with `--network none`. The install step runs on Docker's default `bridge` network, with outbound internet access and no registry allowlist yet (planned: [roadmap](../DEVELOPMENT-ROADMAP.md), Day 4).
 - **Bind mounts are resolved by the host daemon.** That is why `WORKSPACE_ROOT` in the worker equals `WORKSPACE_HOST_DIR` on the host: the path the worker passes to `docker run --mount` means the same directory to the daemon.
 - **Ingress is one origin.** Browsers and GitHub webhooks reach only the web server (through the operator's TLS proxy); Next.js proxies `/api/*` to `http://api:4000`. The API's loopback port is for health checks and operators.
+- **Client IPs cross two proxies, and only one of them records anything.** The Next.js `/api` proxy passes `X-Forwarded-For` on unchanged and adds no hop, so the API always sees the web container as the socket address and whatever the TLS proxy (or, without one, the client) put in the header. `TRUST_PROXY` empty (the default) ignores the header: no spoofing, but all anonymous clients share the web container's rate-limit counters. `TRUST_PROXY=1` trusts exactly one hop, which is right only when a TLS proxy that sets the header is the sole path to the web port. Details and the smoke-test evidence: [deployment.md](../deployment.md#client-ips-behind-proxies).
+- **Monitoring is an optional overlay.** `deploy/compose.monitoring.yml` adds `otel-collector` (OTLP/HTTP in on 4318, not published) and `prometheus` (published on `127.0.0.1:9090`) to the same network and sets `OTEL_EXPORTER_OTLP_ENDPOINT` for api and worker. Telemetry carries span names, route templates, statuses, and counts, never task content or credentials ([ADR 0011](../decisions/0011-structured-logging-and-tracing.md), [ADR 0020](../decisions/0020-worker-metrics.md)); the collector and Prometheus hold no secrets. Without the overlay nothing is exported.
 - **App containers are hardened**: non-root user (`CODEPILOT_UID:CODEPILOT_GID`; the web image's own `node` user), read-only root filesystem, `cap_drop: ALL`, `no-new-privileges`, CPU and memory limits, log rotation.
 
 ## Who holds which secret
@@ -125,7 +130,7 @@ flowchart LR
 
 | Boundary | What crosses it | Control |
 | --- | --- | --- |
-| Internet → web/api | Browser requests, GitHub webhooks | TLS proxy; same-origin `/api` proxy; `SameSite=Lax` session cookie; JSON-only bodies; webhook HMAC over the raw body; authorization through `repository_access` on every route |
+| Internet → web/api | Browser requests, GitHub webhooks | TLS proxy; same-origin `/api` proxy; `SameSite=Lax` session cookie; JSON-only bodies; webhook HMAC over the raw body; authorization through `repository_access` on every route; rate limits per user or per client IP, with `X-Forwarded-For` believed only for the hops `TRUST_PROXY` names |
 | Repository and model text → worker | Source, issues, reviewer notes, check output; model answers | Fenced in `<untrusted-NONCE>` blocks; structured output validated by Zod; path, command, and branch policies; human gates before code is written and before anything is pushed |
 | Worker → Docker daemon | `docker run` with a validated command profile | The worker holds the socket, so this boundary is **root-equivalent**: the worker's integrity is the host's integrity. Accepted for a single-team deployment on a dedicated host ([threat model](../security/threat-model.md)) |
 | Daemon → sandbox container | Repository code, tests, install scripts (scripts disabled by policy) | One container per command: non-root, read-only root, `--cap-drop ALL`, `no-new-privileges`, memory, CPU, pids, open-file, and time limits, no credentials, no socket; checks without network |

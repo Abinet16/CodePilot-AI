@@ -1,0 +1,79 @@
+# Example alert rules for CodePilot AI. Every expression uses metrics the api, worker, or
+# collector actually emit (docs/decisions/0020-worker-metrics.md); thresholds are
+# starting points to tune. Validate and test with:
+#   docker run --rm --entrypoint promtool -v "$PWD/infra/monitoring:/cfg:ro" -w /cfg prom/prometheus:v3.16.0 \
+#     check rules alerts.yml
+#   ... test rules alerts.test.yml
+
+groups:
+  - name: codepilot
+    rules:
+      - alert: CodePilotTelemetryPipelineDown
+        expr: up{job="otel-collector"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Prometheus cannot scrape the OpenTelemetry Collector
+          description: No CodePilot metrics are arriving, so the other alerts cannot fire. Check the otel-collector container.
+
+      # The worker reports the queue gauge at every metrics export (60 s by default) while it
+      # runs and reaches Redis; the collector drops a series 5 minutes after its last report.
+      - alert: CodePilotWorkerDown
+        expr: absent(codepilot_queue_jobs{job="codepilot-worker"}) and on() up{job="otel-collector"} == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: No CodePilot worker is reporting metrics
+          description: >-
+            No worker has reported queue depth for 5+ minutes: every worker is stopped,
+            crash-looping, or cannot reach Redis. Tasks are not being processed.
+            Check `docker compose ps worker` and the worker's /health.
+
+      - alert: CodePilotQueueBacklogGrowing
+        # max, not sum: every worker reports the same queue.
+        expr: |
+          min_over_time(max by (messaging_destination_name) (codepilot_queue_jobs{codepilot_queue_state="waiting"})[30m:1m]) > 0
+          and
+          deriv(max by (messaging_destination_name) (codepilot_queue_jobs{codepilot_queue_state="waiting"})[30m:1m]) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Queue {{ $labels.messaging_destination_name }} has had waiting jobs for 30 minutes and keeps growing"
+          description: Workers are not keeping up (too few, stuck, or every job slow). Check worker concurrency, stage durations, and the model provider.
+
+      - alert: CodePilotStageFailureRateHigh
+        expr: |
+          (
+            sum by (codepilot_stage) (rate(codepilot_stage_duration_seconds_count{codepilot_stage_outcome=~"error|timeout"}[30m]))
+            /
+            sum by (codepilot_stage) (rate(codepilot_stage_duration_seconds_count[30m]))
+          ) > 0.25
+          and
+          sum by (codepilot_stage) (increase(codepilot_stage_duration_seconds_count[30m])) >= 4
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 25% of {{ $labels.codepilot_stage }} stages fail or time out"
+          description: Failed stages are recorded per task with a reason; look at recent failed tasks and the worker logs for this stage.
+
+      - alert: CodePilotApi5xxRateHigh
+        # From the collector's spanmetrics connector: one server span per API request,
+        # marked as error for 5xx responses.
+        expr: |
+          (
+            sum(rate(traces_span_metrics_calls_total{service_name="codepilot-api",span_kind="SPAN_KIND_SERVER",status_code="STATUS_CODE_ERROR"}[5m]))
+            /
+            sum(rate(traces_span_metrics_calls_total{service_name="codepilot-api",span_kind="SPAN_KIND_SERVER"}[5m]))
+          ) > 0.05
+          and
+          sum(increase(traces_span_metrics_calls_total{service_name="codepilot-api",span_kind="SPAN_KIND_SERVER"}[5m])) >= 20
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: More than 5% of API requests answer 5xx
+          description: Look up failing requests by request id in the API logs; 503s usually mean PostgreSQL or Redis is unreachable.

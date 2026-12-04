@@ -37,8 +37,11 @@ RUN corepack install
 # layer is reused until dependencies change. The store lives in the layer (not a cache
 # mount) so a CI layer cache alone is enough for the offline install below.
 FROM base AS deps
+# The release-age check reads each package's full registry metadata (tens of MB for
+# prisma and next); pnpm's 60 s default request timeout fails that on slow links.
+ARG PNPM_FETCH_TIMEOUT_MS=300000
 COPY pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm fetch --frozen-lockfile --store-dir /pnpm/store
+RUN pnpm fetch --frozen-lockfile --store-dir /pnpm/store --fetch-timeout "${PNPM_FETCH_TIMEOUT_MS}"
 
 FROM deps AS build
 COPY . .
@@ -85,9 +88,19 @@ FROM ${DOCKER_CLI_IMAGE} AS docker-cli
 FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1
+# - Debian security updates published since the base image was built (the image scan
+#   in CI fails on fixable HIGH/CRITICAL findings, see docs/deployment.md#image-scanning).
+# - No package managers at run time: npm, npx, corepack, and yarn are removed, with the
+#   dependencies they bundle (the apps run `node` only; pnpm is used in the build stages).
+# - No setuid/setgid binaries (su, mount, passwd, ...): nothing here needs to gain privileges,
+#   and Compose also sets no-new-privileges.
 RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
  && apt-get install -y --no-install-recommends openssl ca-certificates tini \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-v* \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+ && find / -xdev -type f -perm /6000 -exec chmod ug-s {} +
 COPY infra/docker/healthcheck.mjs /usr/local/lib/codepilot/healthcheck.mjs
 WORKDIR /app
 # tini forwards SIGTERM to node and reaps zombies (git and docker child processes).

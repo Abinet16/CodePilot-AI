@@ -102,6 +102,11 @@ services:
     environment:
       <<: *app-environment
       API_PORT: "4000"
+      # Which X-Forwarded-For hops the API believes for the client IP (anonymous rate
+      # limits). Empty (default): none. The web container's /api proxy passes the header on
+      # unchanged and adds no hop, so set 1 only when a TLS proxy that overwrites or appends
+      # X-Forwarded-For is the only way to reach the web port. See deploy/.env.example.
+      TRUST_PROXY: ${TRUST_PROXY:-}
     volumes:
       - ./secrets:/run/secrets/codepilot:ro
     # Loopback only, for health checks and operators on the host. Browsers and GitHub
