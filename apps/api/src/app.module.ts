@@ -6,6 +6,7 @@ import { DashboardModule } from "./dashboard/dashboard.module";
 import { GithubModule } from "./github/github.module";
 import { HealthController } from "./health/health.controller";
 import { InstallationsModule } from "./installations/installations.module";
+import { OpenApiController } from "./openapi/openapi.controller";
 import { RateLimitModule } from "./rate-limit/rate-limit.module";
 import { RepositoriesModule } from "./repositories/repositories.module";
 import { TasksModule } from "./tasks/tasks.module";
@@ -24,6 +25,6 @@ import { UsersModule } from "./users/users.module";
     AuditLogsModule,
     UsersModule,
   ],
-  controllers: [HealthController],
+  controllers: [HealthController, OpenApiController],
 })
 export class AppModule {}

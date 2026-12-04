@@ -9,7 +9,8 @@
     "seed": "node --env-file-if-exists=../../.env dist/demo/seed.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "jest",
-    "test:integration": "jest -c jest.integration.config.js --runInBand"
+    "test:integration": "jest -c jest.integration.config.js --runInBand",
+    "openapi": "nest build && node dist/openapi/write.js ../../docs/api/openapi.json"
   },
   "dependencies": {
     "@codepilot/agent-core": "workspace:*",
