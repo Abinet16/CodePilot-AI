@@ -115,6 +115,7 @@ pnpm typecheck
 pnpm test               # unit tests (no infrastructure needed)
 pnpm test:integration   # needs PostgreSQL from `pnpm infra:up`; container tests also need `pnpm sandbox:build`
 pnpm --filter @codepilot/web test:e2e   # builds the web app and runs Playwright against a fixture API (ports 3100/4100)
+pnpm --filter @codepilot/api openapi    # regenerate docs/api/openapi.json after a contract or route change (unit tests fail on drift)
 ```
 
 The first end-to-end run needs a browser: `pnpm --filter @codepilot/web exec playwright install chromium`.

@@ -49,8 +49,8 @@ flowchart LR
 | --- | --- | --- |
 | `@codepilot/contracts` | none | web, api, worker, agent-core |
 | `@codepilot/agent-core` | contracts | api, worker, observability |
-| `@codepilot/github` | none | api, worker |
-| `@codepilot/observability` | agent-core (secret masking) | api, worker |
+| `@codepilot/github` | none | api (sign-in, installation sync, issue listing for the import), worker (git, pull requests, reconciliation) |
+| `@codepilot/observability` | agent-core (secret masking) | api and worker (logging, tracing); worker (OpenTelemetry metrics, [ADR 0020](../decisions/0020-worker-metrics.md)) |
 | `@codepilot/sandbox-runner` | none | worker only |
 | `@codepilot/config` | none | every package (dev only) |
 
@@ -62,7 +62,7 @@ Notes:
 
 ## API: NestJS modules
 
-`AppModule` (`apps/api/src/app.module.ts`) imports the feature modules and registers `HealthController` directly. `CoreModule` is `@Global()`, so every module receives its exports without importing it.
+`AppModule` (`apps/api/src/app.module.ts`) imports the feature modules and registers `HealthController` and `OpenApiController` directly. `CoreModule` is `@Global()`, so every module receives its exports without importing it.
 
 ```mermaid
 flowchart TB
@@ -72,10 +72,15 @@ flowchart TB
   app --> repos[RepositoriesModule]
   app --> tasks[TasksModule]
   app --> dash[DashboardModule]
+  app --> inst[InstallationsModule]
+  app --> audit[AuditLogsModule]
+  app --> users[UsersModule]
   app -.-> health["HealthController (no module)"]
+  app -.-> openapi["OpenApiController (no module)"]
 
   auth --> gh
   repos --> tasks
+  repos --> gh
   dash --> tasks
 
   core["CoreModule (global): API_CONFIG, PrismaService, Redis, AuditService, SessionService, SessionGuard"]
@@ -84,22 +89,31 @@ flowchart TB
   repos -. global .-> core
   tasks -. global .-> core
   dash -. global .-> core
+  inst -. global .-> core
+  audit -. global .-> core
+  users -. global .-> core
 ```
 
 | Module | Controllers | Providers | Exports | Imports |
 | --- | --- | --- | --- | --- |
 | `CoreModule` (global) | none | `API_CONFIG`, `PrismaService`, Redis client, `RedisShutdown`, `AuditService`, `SessionService`, `SessionGuard` | all but `RedisShutdown` | none |
 | `AuthModule` | `AuthController` (`/auth`) | none | none | `GithubModule` |
-| `GithubModule` | `GithubController` (`/github`), `WebhooksController` (`/github/webhooks`) | `GITHUB_API` (real client, or `UnconfiguredGitHubApi` when the App is not configured), `InstallationSyncService`, `WebhookService` | `GITHUB_API`, `InstallationSyncService` | none |
-| `RepositoriesModule` | `RepositoriesController` (`/repositories`) | `RepositoriesService` | none | `TasksModule` |
+| `GithubModule` | `GithubController` (`/github`), `WebhooksController` (`/github/webhooks`) | `GITHUB_API` (real client, or `UnconfiguredGitHubApi` when the App is not configured), `InstallationSyncService`, `IssueSyncService`, `WebhookService` | `GITHUB_API`, `InstallationSyncService`, `IssueSyncService` | none |
+| `RepositoriesModule` | `RepositoriesController` (`/repositories`) | `RepositoriesService` | none | `TasksModule`, `GithubModule` |
 | `TasksModule` | `TasksController` (`/tasks`) | `TasksService`, `TaskQueue`, `TaskLister` | `TaskLister` | none |
 | `DashboardModule` | `DashboardController` (`/dashboard`, `/usage`) | `DashboardService` | none | `TasksModule` |
-| `AppModule` | `HealthController` (`/health`, `/health/live`) | none | none | all of the above |
+| `InstallationsModule` | `InstallationsController` (`/installations`) | `InstallationsService` | none | none |
+| `AuditLogsModule` | `AuditLogsController` (`/audit-logs`) | `AuditLogsService` (reading; writing stays with `AuditService` in `CoreModule`) | none | none |
+| `UsersModule` | `UserSettingsController` (`/me/settings`) | `UserSettingsService` | none | none |
+| `AppModule` | `HealthController` (`/health`, `/health/live`), `OpenApiController` (`/openapi.json`) | none | none | all of the above |
 
 Why the edges point this way:
 
 - `AuthModule → GithubModule`: sign-in exchanges the OAuth code and syncs repository access through `GITHUB_API` and `InstallationSyncService`.
+- `RepositoriesModule → GithubModule`: enabling a repository, and `POST /repositories/:id/issues/sync`, hand the repository to the exported `IssueSyncService`, which imports its open issues in the background through `GITHUB_API.listOpenIssues` (backed by `GitHubAppClient.listOpenIssues` in `@codepilot/github`). The import and the `issues` webhook write through one upsert (`github/issue-upsert.ts`) ([ADR 0021](../decisions/0021-issue-import-and-user-settings-scope.md)).
 - `RepositoriesModule → TasksModule` and `DashboardModule → TasksModule`: both list tasks through the exported `TaskLister`, so every list applies the same visibility rule ([ADR 0010](../decisions/0010-developer-dashboard.md) §3).
+- `InstallationsModule`, `AuditLogsModule`, and `UsersModule` import nothing: each reads through `PrismaService` from the global `CoreModule` and applies its own visibility rule (installations through `repository_access`, audit entries by actor or ADMIN permission, settings by the session's user).
+- `OpenApiController` builds the document from the `@codepilot/contracts` schemas and the route table in `apps/api/src/openapi/`; it has no providers, so it needs no module.
 - `TasksModule` exports only `TaskLister`. `TaskQueue` (BullMQ producer) and `TasksService` stay private: only task routes enqueue work.
 - Cross-cutting request handling lives outside the module graph, in `apps/api/src/common` and `main.ts`: request context and logging, the JSON-only body guard, the Zod body pipe, cookies, and constant-time comparison.
 
@@ -112,6 +126,8 @@ flowchart TB
   main[main.ts] --> jp[job-processor.ts]
   main --> factory["model/factory.ts: Anthropic, Gemini, Ollama"]
   main --> instr[instrumentation.ts]
+  main --> metrics[metrics.ts]
+  instr --> metrics
   main --> health[health.ts]
   main --> shutdown[shutdown.ts]
   main --> reconcile[pull-requests/reconcile.ts]
@@ -164,7 +180,7 @@ flowchart TB
 | `OPENING_PR` | `createOpenPullRequestStage` | GitHub (git push, REST), PostgreSQL | agent-core (PR body, branch policy), github |
 | (maintenance queue) | `reconcilePullRequests` | GitHub (REST), PostgreSQL | agent-core (`nextPullRequestState`), github |
 
-- `instrumentStages`, `traceModel`, and `traceSandbox` wrap the stages, the models, and the sandbox with log context and spans; they do not change behaviour ([ADR 0011](../decisions/0011-structured-logging-and-tracing.md)).
+- `instrumentStages`, `traceModel`, and `traceSandbox` wrap the stages, the models, and the sandbox with log context and spans; they do not change behaviour ([ADR 0011](../decisions/0011-structured-logging-and-tracing.md)). They also record stage durations, model tokens, and sandbox run durations through `WorkerMetrics` (`metrics.ts`); `main.ts` records task outcomes from the BullMQ `completed` and `failed` events and, when metrics export is on, samples the task queue's depth. Metric attributes are bounded names only, never ids or content; the meter and exporter come from `@codepilot/observability` ([ADR 0020](../decisions/0020-worker-metrics.md)).
 - Stages never import each other. They share state only through the database (`agent_tasks`, `implementation_plans`, `patches`, `test_runs`), which is what lets a redelivered job resume ([state-machine.md](./state-machine.md)).
 - Two BullMQ queues: `QUEUES.AGENT_TASKS` (the pipeline, concurrency `WORKER_CONCURRENCY`) and `QUEUES.MAINTENANCE` (PR reconciliation, concurrency 1, one repeating scheduler entry).
 

@@ -59,5 +59,6 @@ tests/agent-evals/       Evaluation benchmark cases
 | [0018](decisions/0018-credentials-at-rest.md) | Credentials at rest |
 | [0019](decisions/0019-api-error-format-and-rate-limiting.md) | API error format and rate limiting |
 | [0020](decisions/0020-worker-metrics.md) | Worker metrics and their cardinality rules |
+| [0021](decisions/0021-issue-import-and-user-settings-scope.md) | Issue import in the API, user settings scope, and the OpenAPI document |
 
 Architectural changes (module boundaries, shared contracts, schema, state machine, security policies) are reviewed by the System Architect before they are adopted, and recorded as a new ADR when they change a decision above.

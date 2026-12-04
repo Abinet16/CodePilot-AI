@@ -146,7 +146,12 @@ A route with its own limit is counted only against that limit, not also against 
 
 If Redis is unreachable or does not answer within 500 ms, requests are **allowed** (rate limiting fails open) and a warning is logged at most once a minute. `RATE_LIMIT_ENABLED=false` turns limiting off.
 
-**Client IPs behind a proxy.** By default the API ignores `X-Forwarded-For` and uses the connecting address, so a client cannot choose its own IP. Behind proxies, set `TRUST_PROXY` to the number of proxy hops in front of the API (or a comma-separated list of proxy addresses, subnets, or `loopback`/`linklocal`/`uniquelocal`); `true` is refused. In the Compose stack every request reaches the API through the web container, which passes on the `X-Forwarded-For` it received, so without `TRUST_PROXY` all anonymous traffic shares one counter: set `TRUST_PROXY=1` there, and make sure the TLS proxy in front of the web container overwrites or appends to `X-Forwarded-For` (Caddy, and nginx with `$proxy_add_x_forwarded_for`, do).
+**Client IPs behind a proxy.** By default the API ignores `X-Forwarded-For` and uses the connecting address, so a client cannot choose its own IP. Behind proxies, set `TRUST_PROXY` to the number of proxy hops in front of the API (or a comma-separated list of proxy addresses, subnets, or `loopback`/`linklocal`/`uniquelocal`); `true` is refused. In the Compose stack every request reaches the API through the web container, which passes on the `X-Forwarded-For` it received unchanged and adds no hop of its own. So:
+
+- Set `TRUST_PROXY=1` **only** when a TLS proxy that overwrites or appends `X-Forwarded-For` (Caddy, Traefik, nginx with `$proxy_add_x_forwarded_for`) is the **only** path to the web port (for example `WEB_BIND_ADDRESS=127.0.0.1` with the proxy on the same host).
+- Without such a proxy, leave `TRUST_PROXY` empty (the default). All anonymous clients then share one per-IP counter (the web container's address); `1` would instead let every client choose its own IP by sending `X-Forwarded-For`, and escape the per-IP limits.
+
+Details and the other cases: [deployment guide: client IPs behind proxies](../deployment.md#client-ips-behind-proxies).
 
 ## Status codes
 
